@@ -1,7 +1,7 @@
 const { setIcon } = require('obsidian');
 const {
   primaryField, fieldById, gridFields, optionById, progressPercent,
-  effectiveGroupsForView, effectiveColorRulesForView, groupRows,
+  effectiveGroupsForView, effectiveColorRulesForView, groupRows, applyOptionTagStyle, isUniversalOption,
 } = require('./model');
 const { dayString, isDateField, matchesCondition, conditionReady, FILL_COLORS } = require('./conditions');
 const { isSystemTimeField } = require('./modified-time');
@@ -295,7 +295,7 @@ function renderGantt(surface, host, records) {
       const chev = gLeft.createSpan({ cls: 'fe-base-gantt-group-chev' });
       setIcon(chev, groupCollapsed ? 'chevron-right' : 'chevron-down');
       if (!leftCollapsed) {
-        if (group.option) gLeft.createSpan({ cls: `fe-base-tag fe-base-tag-${group.option.color}`, text: group.label });
+        if (group.option) applyOptionTagStyle(gLeft.createSpan({ cls: 'fe-base-tag', text: group.label }), group.option.color, { isUniversal: isUniversalOption(fieldById(doc, groupRule?.field), group.option) });
         else gLeft.createSpan({ cls: 'fe-base-gantt-group-name', text: group.label });
       }
       gLeft.createSpan({ cls: 'fe-base-gantt-count', text: String(group.rows.length) });

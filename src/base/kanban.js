@@ -1,4 +1,4 @@
-const { primaryField, gridFields, groupRows, kanbanGroupRule } = require('./model');
+const { primaryField, gridFields, groupRows, kanbanGroupRule, applyOptionTagStyle, isUniversalOption } = require('./model');
 const { iconButton } = require('./grid');
 const { MODIFIED_TIME } = require('./modified-time');
 
@@ -39,13 +39,10 @@ function renderKanban(surface, host, records) {
   const cardFields = gridFields(doc, view).filter(item => item.id !== primary?.id && item.id !== field.id);
 
   for (const group of groups) {
-    const laneCls = group.option?.color
-      ? `fe-base-board-column fe-base-lane fe-base-lane-${group.option.color}`
-      : 'fe-base-board-column fe-base-lane';
-    const column = board.createDiv({ cls: laneCls });
+    const column = board.createDiv({ cls: 'fe-base-board-column fe-base-lane' });
     column.dataset.groupId = group.id;
     const header = column.createDiv({ cls: 'fe-base-board-header' });
-    if (group.option) header.createSpan({ cls: `fe-base-tag fe-base-tag-${group.option.color}`, text: group.label });
+    if (group.option) applyOptionTagStyle(header.createSpan({ cls: 'fe-base-tag', text: group.label }), group.option.color, { isUniversal: isUniversalOption(field, group.option) });
     else header.createSpan({ cls: 'fe-base-board-header-label', text: group.label });
     header.createSpan({ cls: 'fe-base-board-count', text: String(group.rows.length) });
     if (canMove) {

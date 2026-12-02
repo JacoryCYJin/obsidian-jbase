@@ -163,7 +163,15 @@ function normalizeDocument(value) {
   if (value.version > 1) throw new Error('此文档需要较新版本的插件，请先升级插件。');
   value.version ||= 1; value.name ||= '未命名多维表格';
   value.id ||= uid('table');
-  value.fields.forEach(field => { field.id ||= uid('field'); field.name ||= '未命名字段'; field.width ||= 150; field.options ||= []; });
+  value.fields.forEach(field => {
+    field.id ||= uid('field'); field.name ||= '未命名字段'; field.width ||= 150; field.options ||= [];
+    if (field.type !== 'multiSelect') delete field.universalOptionId;
+    else if (field.universalOptionId) {
+      const idx = field.options.findIndex(option => option.id === field.universalOptionId);
+      if (idx < 0) delete field.universalOptionId;
+      else if (idx > 0) field.options.unshift(field.options.splice(idx, 1)[0]);
+    }
+  });
   value.rows.forEach(row => { row.id ||= uid('row'); row.parentId ||= null; row.values ||= {}; });
   value.views.forEach(view => { view.id ||= uid('view'); view.search ||= ''; });
   if (!value.views.length) value.views.push(createView());
@@ -468,6 +476,14 @@ function orderedRows(data, view, primaryView = null) {
     const positions = new Map(view.rowOrder.map((id, index) => [id, index]));
     rows.sort((a, b) => (positions.get(a.id) ?? Infinity) - (positions.get(b.id) ?? Infinity));
   }
+  const universalFields = (data.fields || []).filter(field => universalOptionIdFor(field));
+  if (universalFields.length) {
+    const isUniversalRow = row => universalFields.some(field => {
+      const val = row.values?.[field.id];
+      return Array.isArray(val) && val.includes(field.universalOptionId);
+    });
+    rows.sort((a, b) => Number(isUniversalRow(b)) - Number(isUniversalRow(a)));
+  }
   return rows;
 }
 function visibleRows(data, view, primaryView = null) {
@@ -525,6 +541,69 @@ function createDemoDocument() {
   ].map(([title, category, status, tags, date, minutes, progress, done, notes], index) => ({ id: `row_${index + 1}`, values: { title, category, status, tags, date, minutes, progress, done, notes } }));
   return { version: 1, name: '任务管理（示例）', fields, rows, views: [{ id: 'grid', name: '全部任务', type: 'grid', groupBy: 'category', filter: null, sort: { field: 'date', direction: 'asc' }, search: '' }, { id: 'board', name: '按状态看板', type: 'kanban', groupBy: 'status', filter: null, sort: { field: 'date', direction: 'asc' }, search: '' }], activeViewId: 'grid' };
 }
+function isHexColor(color) {
+  return typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color.trim());
+}
+function isDarkHexColor(hex) {
+  if (!isHexColor(hex)) return false;
+  const raw = hex.trim().slice(1);
+  const r = parseInt(raw.slice(0, 2), 16);
+  const g = parseInt(raw.slice(2, 4), 16);
+  const b = parseInt(raw.slice(4, 6), 16);
+  return (r * 299 + g * 587 + b * 114) / 1000 < 150;
+}
+function universalOptionIdFor(field) {
+  if (!field || field.type !== 'multiSelect' || !field.universalOptionId) return null;
+  return field.options?.some(option => option.id === field.universalOptionId) ? field.universalOptionId : null;
+}
+function isUniversalOption(field, optionOrId) {
+  const univ = universalOptionIdFor(field);
+  if (!univ) return false;
+  const id = typeof optionOrId === 'object' ? optionOrId?.id : optionOrId;
+  return id === univ;
+}
+function toggleMultiSelectValue(field, currentValues, optionId, checked) {
+  const current = Array.isArray(currentValues) ? currentValues.slice() : [];
+  const univ = universalOptionIdFor(field);
+  if (!checked) return current.filter(id => id !== optionId);
+  if (univ && optionId === univ) return [univ];
+  const next = univ ? current.filter(id => id !== univ) : current;
+  return next.includes(optionId) ? next : [...next, optionId];
+}
+function applyOptionTagStyle(el, color, { isUniversal = false } = {}) {
+  if (isHexColor(color)) {
+    const hex = color.trim();
+    el.classList.add('fe-base-tag-custom');
+    el.style.backgroundColor = hex;
+    el.style.color = isDarkHexColor(hex) ? '#ffffff' : '#1f2329';
+  } else {
+    el.classList.add(`fe-base-tag-${color || 'gray'}`);
+  }
+  if (isUniversal) {
+    el.classList.add('is-universal');
+    const doc = el.ownerDocument;
+    if (doc && typeof doc.createElementNS === 'function' && !el.querySelector('.fe-base-universal-crown')) {
+      const badge = doc.createElement('span');
+      badge.className = 'fe-base-universal-crown';
+      badge.setAttribute('aria-hidden', 'true');
+      const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 16 16');
+      svg.setAttribute('width', '10');
+      svg.setAttribute('height', '10');
+      const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('fill', 'currentColor');
+      path.setAttribute('stroke', 'var(--background-primary)');
+      path.setAttribute('stroke-width', '2');
+      path.setAttribute('stroke-linejoin', 'round');
+      path.setAttribute('paint-order', 'stroke');
+      path.setAttribute('d', 'M2.2 12.2h11.6l.9-6.6-3.4 2.7L8 3.2 4.7 8.3 1.3 5.6z');
+      svg.appendChild(path);
+      badge.appendChild(svg);
+      el.appendChild(badge);
+    }
+  }
+  return el;
+}
 module.exports = {
   orderedFields, sortsForView, groupsForView, parentIdFor, orderedRows, compareValues, primaryField,
   removeFieldFromGroup, gridFields, columnWidth, FIELD_TYPES, FIELD_TYPE_GROUPS, TYPE_ICONS,
@@ -535,5 +614,6 @@ module.exports = {
   normalizeDocument, fieldById, optionById, displayValue, filtersForView, isPrimaryView, globalFiltersForView,
   globalSortsForView, effectiveSortsForView, globalGroupsForView, effectiveGroupsForView, kanbanGroupRule,
   globalColorRulesForView, effectiveColorRulesForView, inheritedRowHeightForView, effectiveRowHeightForView,
-  visibleRows, groupRows,
+  visibleRows, groupRows, isHexColor, isDarkHexColor, applyOptionTagStyle,
+  universalOptionIdFor, isUniversalOption, toggleMultiSelectValue,
 };

@@ -1,10 +1,12 @@
 const { Notice, setIcon } = require('obsidian');
 const {
   FIELD_TYPES, FIELD_TYPE_GROUPS, TYPE_ICONS, CURRENCIES, RATING_ICONS, PROGRESS_COLORS, DATE_FORMATS,
-  currencySymbol, ratingRange, urlParts, uid,
+  currencySymbol, ratingRange, urlParts, uid, isHexColor, isDarkHexColor, applyOptionTagStyle,
+  universalOptionIdFor, isUniversalOption, toggleMultiSelectValue,
 } = require('./model');
 const { MODIFIED_TIME, CREATED_TIME } = require('./modified-time');
 const { openPanel, input, select, reorder, iconButton } = require('./panel');
+const { renderColorPicker } = require('./color-picker');
 
 const COLOR_FAMILIES = [
   ['blue', '克莱因蓝'],
@@ -26,10 +28,13 @@ function section(parent, label) {
   return host;
 }
 function colorDot(parent, color) {
-  return parent.createSpan({ cls: 'fe-base-field-color-dot', attr: { 'data-color': color || 'gray' } });
+  const custom = isHexColor(color);
+  const dot = parent.createSpan({ cls: 'fe-base-field-color-dot', attr: { 'data-color': custom ? 'custom' : (color || 'gray') } });
+  if (custom) dot.style.backgroundColor = color.trim();
+  return dot;
 }
-function optionChip(parent, option, remove) {
-  const chip = parent.createSpan({ cls: `fe-base-tag fe-base-tag-${option.color || 'gray'}`, text: option.name });
+function optionChip(parent, option, remove, isUniversal = false) {
+  const chip = applyOptionTagStyle(parent.createSpan({ cls: 'fe-base-tag', text: option.name }), option.color, { isUniversal });
   if (remove) {
     const clear = chip.createEl('span', {
       cls: 'fe-base-drawer-tag-x',
@@ -112,6 +117,7 @@ function openFieldEditor(surface, anchor, field, onSave) {
           item.addEventListener('click', () => {
             value.type = id;
             delete value.defaultValue;
+            if (id !== 'multiSelect') delete value.universalOptionId;
             value.options ||= [];
             if (id === 'currency') { value.currency ||= 'CNY'; if (value.precision == null) value.precision = 2; }
             if (id === 'progress') { value.progressFormat ||= 'percent'; value.progressColor ||= 'blue'; if (value.precision == null) value.precision = 0; }
@@ -149,39 +155,119 @@ function openFieldEditor(surface, anchor, field, onSave) {
     });
 
     if (['singleSelect', 'multiSelect'].includes(value.type)) {
+      const pinUniversal = () => {
+        if (value.type !== 'multiSelect' || !value.universalOptionId) return;
+        const idx = value.options.findIndex(item => item.id === value.universalOptionId);
+        if (idx < 0) delete value.universalOptionId;
+        else if (idx > 0) value.options.unshift(value.options.splice(idx, 1)[0]);
+      };
+      pinUniversal();
       const optionsSection = section(content, '选项内容');
       const optionsBox = optionsSection.createDiv({ cls: 'fe-base-field-options-box' });
-      const add = optionsBox.createEl('button', { cls: 'fe-base-field-add-option', attr: { type: 'button' } });
+      const optionsHead = optionsBox.createDiv({ cls: 'fe-base-field-options-head' });
+      const add = optionsHead.createEl('button', { cls: 'fe-base-field-add-option', attr: { type: 'button' } });
       setIcon(add, 'plus'); add.appendText('添加选项');
       add.addEventListener('click', () => { value.options.push({ id: uid('option'), name: '', color: 'blue' }); refresh(); });
+      if (value.type === 'multiSelect') {
+        const univLabel = optionsHead.createEl('label', { cls: 'fe-base-field-universal-toggle' });
+        const univCheck = univLabel.createEl('input', { attr: { type: 'checkbox', 'aria-label': '启用通用选项' } });
+        univCheck.checked = !!universalOptionIdFor(value);
+        univLabel.createSpan({ text: '启用通用选项' });
+        univCheck.addEventListener('change', () => {
+          if (univCheck.checked) {
+            let idx = value.options.findIndex(item => item.id === value.universalOptionId || item.name.trim() === '通用');
+            if (idx < 0) {
+              value.options.unshift({ id: uid('option'), name: '通用', color: 'yellow' });
+              idx = 0;
+            } else if (idx > 0) {
+              value.options.unshift(value.options.splice(idx, 1)[0]);
+            }
+            value.universalOptionId = value.options[0].id;
+          } else {
+            delete value.universalOptionId;
+          }
+          refresh();
+        });
+      }
       const rows = optionsBox.createDiv({ cls: 'fe-base-field-options' });
       value.options.forEach((option, index) => {
-        const row = rows.createDiv({ cls: 'fe-base-field-option-row' });
-        reorder(rows, row, value.options, index, refresh);
+        const isUniv = value.type === 'multiSelect' && option.id === value.universalOptionId;
+        const row = rows.createDiv({ cls: `fe-base-field-option-row${isUniv ? ' is-universal-option' : ''}` });
+        if (isUniv) {
+          const pin = row.createSpan({
+            cls: 'fe-base-field-universal-pin',
+            attr: { 'aria-label': '通用选项固定置顶，不可拖动', title: '通用选项固定置顶，不可拖动' },
+          });
+          setIcon(pin, 'crown');
+        } else {
+          reorder(rows, row, value.options, index, () => { pinUniversal(); refresh(); });
+        }
         const colorHost = row.createDiv({ cls: 'fe-base-field-color-picker' });
-        const isDarkColor = /-(deep|dark|bright)$/.test(option.color || '');
+        const isDarkColor = isHexColor(option.color) ? isDarkHexColor(option.color) : /-(deep|dark|bright)$/.test(option.color || '');
         const color = colorHost.createEl('button', { cls: isDarkColor ? 'fe-base-field-color-button' : 'fe-base-field-color-button is-light-color', attr: { type: 'button', 'aria-label': `选项颜色 ${option.name || index + 1}` } });
-        setIcon(color, 'chevron-down'); colorDot(color, option.color);
+        setIcon(color, 'chevron-down');
+        const dot = colorDot(color, option.color);
         const colors = colorHost.createDiv({ cls: 'fe-base-field-color-list', attr: { hidden: '' } });
-        color.addEventListener('click', () => {
-          const open = colors.hasAttribute('hidden');
-          colors.toggleAttribute('hidden', !open);
-          if (!open) return;
+        const repositionPalette = () => {
           const triggerRect = color.getBoundingClientRect(), paletteRect = colors.getBoundingClientRect();
           colors.style.left = `${Math.max(8, Math.min(triggerRect.left - 112, window.innerWidth - paletteRect.width - 8))}px`;
-          colors.style.top = `${triggerRect.bottom + paletteRect.height + 6 > window.innerHeight ? triggerRect.top - paletteRect.height - 6 : triggerRect.bottom + 6}px`;
+          colors.style.top = `${triggerRect.bottom + paletteRect.height + 6 > window.innerHeight ? Math.max(8, triggerRect.top - paletteRect.height - 6) : triggerRect.bottom + 6}px`;
+        };
+        color.addEventListener('click', () => {
+          const open = colors.hasAttribute('hidden');
+          for (const other of rows.querySelectorAll('.fe-base-field-color-list:not([hidden])')) {
+            if (other !== colors) other.setAttribute('hidden', '');
+          }
+          colors.toggleAttribute('hidden', !open);
+          if (!open) return;
+          repositionPalette();
         });
         for (const [id, name] of COLORS) {
           const choice = colors.createEl('button', { cls: `fe-base-field-color-choice ${id === option.color ? 'is-active' : ''}`, attr: { type: 'button', 'aria-label': name, title: name, 'aria-pressed': String(id === option.color) } });
           colorDot(choice, id);
           choice.addEventListener('click', () => { option.color = id; refresh(); });
         }
+        const customActive = isHexColor(option.color);
+        const customToggle = colors.createEl('button', {
+          cls: `fe-base-field-color-custom ${customActive ? 'is-active' : ''}`,
+          attr: { type: 'button', 'aria-expanded': 'false' },
+        });
+        customToggle.createSpan({ cls: 'fe-base-field-color-wheel' });
+        customToggle.createSpan({ cls: 'fe-base-field-color-custom-label', text: '自定义颜色' });
+        const customArrow = customToggle.createSpan({ cls: 'fe-base-field-color-custom-arrow' });
+        setIcon(customArrow, 'chevron-down');
+        const customBody = colors.createDiv({ cls: 'fe-base-field-color-custom-body', attr: { hidden: '' } });
+        customToggle.addEventListener('click', () => {
+          const expanding = customBody.hasAttribute('hidden');
+          customBody.toggleAttribute('hidden', !expanding);
+          customToggle.setAttribute('aria-expanded', String(expanding));
+          if (expanding) {
+            customBody.replaceChildren();
+            renderColorPicker(customBody, isHexColor(option.color) ? option.color : '#3370ff', {
+              label: option.name || '预览',
+              onInput: hex => {
+                option.color = hex;
+                dot.dataset.color = 'custom';
+                dot.style.backgroundColor = hex;
+                color.classList.toggle('is-light-color', !isDarkHexColor(hex));
+                customToggle.classList.add('is-active');
+                for (const el of colors.querySelectorAll('.fe-base-field-color-choice.is-active')) el.classList.remove('is-active');
+              },
+              onApply: hex => {
+                option.color = hex;
+                refresh();
+              },
+            });
+          }
+          repositionPalette();
+        });
         const nameInput = row.createEl('input', { cls: 'fe-base-field-option-input', attr: { type: 'text', 'aria-label': `选项名称 ${index + 1}`, placeholder: '请输入选项' } });
         nameInput.value = option.name;
         nameInput.addEventListener('input', () => { option.name = nameInput.value; });
         nameInput.addEventListener('change', refresh);
         iconButton(row, '删除选项', 'x', () => {
           value.options.splice(index, 1);
+          if (option.id === value.universalOptionId) delete value.universalOptionId;
           if (value.type === 'singleSelect' && value.defaultValue === option.id) value.defaultValue = '';
           if (value.type === 'multiSelect' && Array.isArray(value.defaultValue)) value.defaultValue = value.defaultValue.filter(id => id !== option.id);
           refresh();
@@ -198,7 +284,7 @@ function openFieldEditor(surface, anchor, field, onSave) {
         if (value.type === 'singleSelect') value.defaultValue = '';
         else value.defaultValue = (value.defaultValue || []).filter(id => id !== option.id);
         refresh();
-      });
+      }, isUniversalOption(value, option));
       const defaultArrow = defaultTrigger.createSpan({ cls: 'fe-base-field-default-arrow' }); setIcon(defaultArrow, 'chevron-down');
       const openDefaultList = () => {
         if (closeDefaultList) { cleanupDefaultList(); return; }
@@ -226,17 +312,14 @@ function openFieldEditor(surface, anchor, field, onSave) {
             if (value.type === 'multiSelect') {
               const check = item.createEl('input', { attr: { type: 'checkbox', tabindex: '-1' } }); check.checked = isSelected;
             }
-            optionChip(item, option);
+            optionChip(item, option, null, isUniversalOption(value, option));
             if (value.type === 'singleSelect' && isSelected) {
               const check = item.createSpan({ cls: 'fe-base-field-default-check' });
               setIcon(check, 'check');
             }
             item.addEventListener('click', () => {
               if (value.type === 'singleSelect') value.defaultValue = option.id;
-              else {
-                const next = new Set(Array.isArray(value.defaultValue) ? value.defaultValue : []);
-                next.has(option.id) ? next.delete(option.id) : next.add(option.id); value.defaultValue = [...next];
-              }
+              else value.defaultValue = toggleMultiSelectValue(value, value.defaultValue, option.id, !isSelected);
               cleanupDefaultList();
               refresh();
             });
