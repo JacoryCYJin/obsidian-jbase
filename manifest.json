@@ -1,0 +1,10 @@
+{
+  "id": "jbase",
+  "name": "JBase",
+  "version": "1.0.0",
+  "minAppVersion": "1.5.0",
+  "description": "Single-file Feishu-style multi-dimensional database (.j-base) inside Obsidian.",
+  "author": "JacoryCYJin",
+  "authorUrl": "https://github.com/JacoryCYJin",
+  "isDesktopOnly": true
+}
