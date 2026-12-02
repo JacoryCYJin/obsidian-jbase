@@ -1,7 +1,6 @@
 const { Notice, normalizePath } = require('obsidian');
 const { JDocBaseView, VIEW_TYPE } = require('./view');
 const { createEmptyBase } = require('./model');
-const { JDocBaseImportModal } = require('./import-modal');
 const { readBaseDocument, updateBaseDocument } = require('./writer');
 const { t } = require('./i18n');
 const { exportActiveTable } = require('./export');
@@ -11,7 +10,6 @@ function registerJBase(plugin) {
   plugin.updateBase = (path, tableName, change) => updateBaseDocument(plugin.app, path, tableName, change);
   plugin.registerView(VIEW_TYPE, leaf => new JDocBaseView(leaf));
   plugin.registerExtensions(['j-base'], VIEW_TYPE);
-  plugin.addCommand({ id: 'import-jbase', name: t('从飞书导入多维表格', 'Import Feishu Bitable'), callback: () => new JDocBaseImportModal(plugin.app, plugin.app.workspace.getActiveFile()).open() });
   plugin.addCommand({ id: 'create-base', name: t('新建多维表格', 'Create new database'), callback: async () => {
     try {
       const active = plugin.app.workspace.getActiveFile(), folder = active?.parent?.path;

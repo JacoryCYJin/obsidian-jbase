@@ -9,7 +9,6 @@ const { parseCell } = require('./clipboard');
 const { openFieldPanel, openViewPanel } = require('./field-settings');
 const { openFieldEditor, renderRatingStars } = require('./field-editor');
 const { openActionMenu } = require('./panel');
-const { JDocBaseImportModal } = require('./import-modal');
 const { MODIFIED_TIME, CREATED_TIME, isSystemTimeField, modifiedTimeValue, updateModifiedTimes } = require('./modified-time');
 
 const VIEW_TYPE = 'jbase';
@@ -561,6 +560,7 @@ class JDocBaseView extends TextFileView {
     const view = this.view, rows = visibleRows(this.doc, view, this.primaryView);
     this.visibleRecords = { doc: this.doc, view, rows };
     if (this.resultCount) this.resultCount.textContent = `${rows.length} 条记录`;
+    this.body.classList.toggle('is-grid-view', view.type !== 'kanban');
     if (view.type === 'kanban') renderKanban(this, this.body, rows); else renderGrid(this, this.body, rows);
     this.body.scrollLeft = scroll.bodyLeft; this.body.scrollTop = scroll.bodyTop;
     const nextWrapper = this.body.querySelector('.fe-base-grid-wrap');
@@ -945,7 +945,6 @@ class JDocBaseView extends TextFileView {
     for (const [section, label, icon, run] of [
       ['新建', '数据表', 'table-2', () => this.createSource()],
       ['', '仪表盘', 'layout-dashboard', () => this.createDashboard()],
-      ['管理', '从飞书导入', 'download', () => new JDocBaseImportModal(this.app, this.file).open()],
     ]) {
       if (section) menu.createDiv({ cls: 'fe-base-create-label', text: section });
       const item = menu.createEl('button', { cls: 'fe-base-create-item clickable-icon', attr: { type: 'button' } }); setIcon(item, icon); item.appendText(label);

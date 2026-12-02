@@ -86,7 +86,7 @@ function openPanel(surface, anchor, title, renderContent, wide = false, options 
   const panel = document.body.createDiv({ cls: classes, attr: { role: 'dialog', 'aria-label': title } });
   let headerExtra = null;
   if (!options.hideTitle) {
-    const header = panel.createDiv({ cls: 'fe-base-config-header' });
+    const header = panel.createDiv({ cls: options.subtleTitle ? 'fe-base-config-header is-subtle-header' : 'fe-base-config-header' });
     header.createDiv({ cls: `fe-base-config-title ${options.subtleTitle ? 'is-subtle' : ''}`, text: title });
     headerExtra = header.createDiv({ cls: 'fe-base-config-header-extra' });
   }

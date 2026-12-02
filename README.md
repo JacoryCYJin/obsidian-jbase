@@ -17,14 +17,11 @@ Single-file Feishu/Lark-style multi-dimensional database (`.j-base`) inside Obsi
   - **Dashboard / Chart View**: Visualize summaries and distributions from your table records.
 - **Rich field types**: Text, Number, Currency, Progress, Rating, Single Select, Multi Select, Checkbox, Date, URL, Link, Created Time, and Last Modified Time.
 - **Filtering, sorting, grouping & conditional colors**: Per-view or table-wide rules for filters, multi-column sorting, grouping, and row/cell color highlights.
-- **Import & Export**:
-  - Import tables from Feishu/Lark Bitable snapshots.
-  - Export the active table to **CSV** (UTF-8 BOM, RFC 4180 compliant) or **Markdown** pipe tables right into your vault.
+- **Export**: Export the active table to **CSV** (UTF-8 BOM, RFC 4180 compliant) or **Markdown** pipe tables right into your vault.
 
 ## Commands
 
 - **Create new database**: Create a new `.j-base` file in the current folder.
-- **Import Feishu Bitable**: Import data into a `.j-base` database.
 - **Export current table to CSV**: Save the active table view as a `.csv` file in the same directory.
 - **Export current table to Markdown**: Save the active table view as a `.md` file in the same directory.
 

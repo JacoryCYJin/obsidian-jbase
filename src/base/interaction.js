@@ -105,6 +105,7 @@ class GridInteraction {
     for (const cell of this.table.querySelectorAll('td[data-field-id]')) {
       cell.classList.remove('is-cell-selected', 'is-current-cell'); cell.setAttribute('aria-selected', 'false');
     }
+    this.table.classList.remove('has-current-cell');
     this.paintColumnSelection();
   }
   position(target) {
@@ -146,6 +147,7 @@ class GridInteraction {
       }
     }
     const cell = this.cell(this.end);
+    this.table.classList.toggle('has-current-cell', !!cell);
     this.surface.activeCell = { rowId: cell.dataset.rowId, fieldId: cell.dataset.fieldId };
     this.paintColumnSelection();
   }

@@ -159,7 +159,8 @@ function openFieldEditor(surface, anchor, field, onSave) {
         const row = rows.createDiv({ cls: 'fe-base-field-option-row' });
         reorder(rows, row, value.options, index, refresh);
         const colorHost = row.createDiv({ cls: 'fe-base-field-color-picker' });
-        const color = colorHost.createEl('button', { cls: 'fe-base-field-color-button', attr: { type: 'button', 'aria-label': `选项颜色 ${option.name || index + 1}` } });
+        const isDarkColor = /-(deep|dark|bright)$/.test(option.color || '');
+        const color = colorHost.createEl('button', { cls: isDarkColor ? 'fe-base-field-color-button' : 'fe-base-field-color-button is-light-color', attr: { type: 'button', 'aria-label': `选项颜色 ${option.name || index + 1}` } });
         setIcon(color, 'chevron-down'); colorDot(color, option.color);
         const colors = colorHost.createDiv({ cls: 'fe-base-field-color-list', attr: { hidden: '' } });
         color.addEventListener('click', () => {
