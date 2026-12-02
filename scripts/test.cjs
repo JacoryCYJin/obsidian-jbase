@@ -40,14 +40,16 @@ Module._load = function (req, parent, isMain) {
       Notice: class {},
       normalizePath: p => p,
       getLanguage: () => mockLang,
+      setIcon: () => {},
     };
   }
   return origLoad.apply(this, arguments);
 };
 
-const { createEmptyBase, createDemoDocument } = require(path.join(rootDir, "src/base/model.js"));
+const { createEmptyBase, createDemoDocument, createView, kanbanGroupRule } = require(path.join(rootDir, "src/base/model.js"));
 const { tableToCsv, tableToMarkdown } = require(path.join(rootDir, "src/base/export.js"));
 const { t, isZh } = require(path.join(rootDir, "src/base/i18n.js"));
+const { toEpochDay, fromEpochDay, countDurationDays } = require(path.join(rootDir, "src/base/gantt.js"));
 
 mockLang = "zh-CN";
 assert.strictEqual(isZh(), true);
@@ -70,5 +72,14 @@ assert.ok(csv.includes('"a, ""b"" | c"'));
 const md = tableToMarkdown(demo);
 assert.ok(md.includes("Col\\|A"));
 assert.ok(md.includes('a, "b" \\| c'));
+
+assert.strictEqual(createView("calendar").type, "calendar");
+assert.strictEqual(createView("gantt").type, "gantt");
+const kanbanRule = kanbanGroupRule(demo, { type: "kanban", groupBy: "", groups: [{ field: "category", direction: "desc" }] });
+assert.strictEqual(kanbanRule.field.id, "category");
+assert.strictEqual(kanbanRule.direction, "desc");
+assert.strictEqual(fromEpochDay(toEpochDay("2026-12-02")), "2026-12-02");
+assert.strictEqual(countDurationDays(toEpochDay("2026-12-04"), toEpochDay("2026-12-07"), false), 4);
+assert.strictEqual(countDurationDays(toEpochDay("2026-12-04"), toEpochDay("2026-12-07"), true), 2);
 
 console.log("JBASE_ALL_TESTS_OK");

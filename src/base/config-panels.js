@@ -1,4 +1,5 @@
-const { filtersForView, sortsForView, groupsForView, fieldById, isPrimaryView, globalFiltersForView, globalSortsForView, globalGroupsForView, globalColorRulesForView, effectiveColorRulesForView, inheritedRowHeightForView, effectiveRowHeightForView, optionById } = require('./model');
+const { setIcon } = require('obsidian');
+const { filtersForView, sortsForView, groupsForView, fieldById, isPrimaryView, globalFiltersForView, globalSortsForView, globalGroupsForView, globalColorRulesForView, effectiveColorRulesForView, inheritedRowHeightForView, effectiveRowHeightForView, optionById, kanbanGroupRule, primaryField, TYPE_ICONS } = require('./model');
 const { isDateField, operatorsFor, RELATIVE_DATES, FILL_COLORS, conditionReady } = require('./conditions');
 const { button, iconButton, select, segmented, input, reorder, openPanel } = require('./panel');
 
@@ -310,4 +311,164 @@ function colorRuleCount(view, doc = null, primaryView = null) {
   const rules = doc ? effectiveColorRulesForView(doc, view, primaryView) : (view.colorRules || []);
   return rules.filter(rule => (rule.target === 'column' ? !!rule.field : conditionReady(rule))).length;
 }
-module.exports = { openFilterPanel, openSortPanel, openGroupPanel, openRowHeightPanel, openColorPanel, colorRuleCount, fieldPicker };
+function openKanbanGroupMenu(surface, anchor) {
+  const view = surface.beginViewEdit(true);
+  openPanel(surface, anchor, '选择分组依据', (content, close, refresh) => {
+    const active = kanbanGroupRule(surface.doc, view, surface.primaryView);
+    const choiceFields = surface.doc.fields.filter(field => field.type === 'singleSelect' || field.type === 'multiSelect');
+    const candidates = choiceFields.length ? choiceFields : surface.doc.fields;
+    for (const field of candidates) {
+      const isCurrent = active.field?.id === field.id;
+      const item = button(content, field.name, () => {
+        const direction = active.field?.id === field.id ? active.direction : 'asc';
+        view.groups = [{ field: field.id, direction }];
+        view.groupBy = field.id;
+        changed(surface);
+        close();
+      }, TYPE_ICONS[field.type] || 'type', `fe-base-config-option${isCurrent ? ' is-active' : ''}`);
+      item.setAttribute('aria-pressed', String(isCurrent));
+    }
+    if (active.field) {
+      const orderRow = content.createDiv({ cls: 'fe-base-config-footer' });
+      segmented(orderRow, '分组排序', active.direction, directionLabels(active.field), nextDir => {
+        view.groups = [{ field: active.field.id, direction: nextDir }];
+        view.groupBy = active.field.id;
+        changed(surface, refresh);
+      });
+    }
+  }, false, { size: 'field', subtleTitle: true });
+}
+function openCalendarDateMenu(surface, anchor) {
+  const view = surface.beginViewEdit(true);
+  openPanel(surface, anchor, '日历依据字段', (content, close) => {
+    const dateFields = surface.doc.fields.filter(isDateField);
+    const activeId = (view.dateFieldId && fieldById(surface.doc, view.dateFieldId)?.id)
+      || dateFields.find(item => item.type === 'date')?.id
+      || dateFields[0]?.id
+      || '';
+    if (!dateFields.length) {
+      content.createDiv({ cls: 'fe-base-empty', text: '暂无日期字段' });
+      return;
+    }
+    for (const field of dateFields) {
+      const isCurrent = field.id === activeId;
+      const item = button(content, field.name, () => {
+        view.dateFieldId = field.id;
+        changed(surface);
+        close();
+      }, TYPE_ICONS[field.type] || 'calendar', `fe-base-config-option${isCurrent ? ' is-active' : ''}`);
+      item.setAttribute('aria-pressed', String(isCurrent));
+    }
+  }, false, { size: 'field', subtleTitle: true });
+}
+const GANTT_SWATCHES = ['#3370ff', '#6366f1', '#16a34a', '#0891b2', '#ca8a04', '#ea580c', '#dc2626', '#4b5563'];
+
+function openGanttSettingsPanel(surface, anchor) {
+  const view = surface.beginViewEdit(true);
+  openPanel(surface, anchor, '甘特图配置', (content, close, refresh) => {
+    const dateFields = surface.doc.fields.filter(isDateField);
+    const pureDates = dateFields.filter(item => item.type === 'date');
+    const selectFields = surface.doc.fields.filter(item => item.type === 'singleSelect');
+    const startId = (view.startFieldId && fieldById(surface.doc, view.startFieldId)?.id)
+      || pureDates[0]?.id || dateFields[0]?.id || '';
+    const endId = (view.endFieldId && fieldById(surface.doc, view.endFieldId)?.id)
+      || pureDates[1]?.id || startId;
+    const titleId = (view.titleFieldId && fieldById(surface.doc, view.titleFieldId)?.id)
+      || primaryField(surface.doc)?.id || surface.doc.fields[0]?.id || '';
+    const colorMode = view.ganttColorMode || (view.colorFieldId ? 'field' : (selectFields.length ? 'field' : 'custom'));
+    const colorId = (view.colorFieldId && fieldById(surface.doc, view.colorFieldId)?.id)
+      || selectFields.find(item => item.id === 'status')?.id
+      || selectFields[0]?.id || '';
+    const customColor = view.ganttCustomColor || GANTT_SWATCHES[0];
+
+    const addSettingRow = (labelText, controlBuilder) => {
+      const row = content.createDiv({ cls: 'fe-base-view-config-row fe-base-gantt-setting-row' });
+      row.createSpan({ cls: 'fe-base-config-label', text: labelText });
+      controlBuilder(row);
+    };
+    addSettingRow('开始日期', row => {
+      select(row, '开始日期', startId, dateFields.map(field => [field.id, field.name]), value => {
+        view.startFieldId = value;
+        changed(surface, refresh);
+      });
+    });
+    addSettingRow('结束日期', row => {
+      select(row, '结束日期', endId, dateFields.map(field => [field.id, field.name]), value => {
+        view.endFieldId = value;
+        changed(surface, refresh);
+      });
+    });
+    addSettingRow('标题展示', row => {
+      select(row, '标题展示', titleId, surface.doc.fields.map(field => [field.id, field.name]), value => {
+        view.titleFieldId = value;
+        changed(surface, refresh);
+      });
+    });
+    addSettingRow('颜色显示', row => {
+      select(row, '颜色显示', colorMode, [
+        ['custom', '自定义颜色'],
+        ['field', '跟随字段颜色'],
+        ['condition', '按条件填色'],
+      ], value => {
+        view.ganttColorMode = value;
+        if (value === 'field' && !view.colorFieldId && colorId) view.colorFieldId = colorId;
+        changed(surface, refresh);
+      });
+    });
+
+    if (colorMode === 'custom') {
+      const swatchRow = content.createDiv({ cls: 'fe-base-gantt-swatches' });
+      for (const hex of GANTT_SWATCHES) {
+        const active = customColor.toLowerCase() === hex.toLowerCase();
+        const swatch = swatchRow.createEl('button', {
+          cls: `fe-base-gantt-swatch clickable-icon${active ? ' is-active' : ''}`,
+          attr: { type: 'button', 'aria-label': `选择颜色 ${hex}`, 'aria-pressed': String(active) },
+        });
+        swatch.style.backgroundColor = hex;
+        if (active) setIcon(swatch, 'check');
+        swatch.addEventListener('click', () => {
+          view.ganttColorMode = 'custom';
+          view.ganttCustomColor = hex;
+          changed(surface, refresh);
+        });
+      }
+    } else if (colorMode === 'field') {
+      addSettingRow('颜色字段', row => {
+        select(
+          row,
+          '颜色字段',
+          colorId,
+          selectFields.length ? selectFields.map(field => [field.id, field.name]) : [['', '暂无单选字段']],
+          value => {
+            view.colorFieldId = value;
+            changed(surface, refresh);
+          },
+        );
+      });
+    } else if (colorMode === 'condition') {
+      const condRow = content.createDiv({ cls: 'fe-base-view-config-row fe-base-gantt-setting-row' });
+      const count = colorRuleCount(view, surface.doc, surface.primaryView);
+      condRow.createSpan({ cls: 'fe-base-config-label', text: count ? `已启用 ${count} 条填色规则` : '尚未配置填色规则' });
+      button(condRow, '去设置填色条件', () => {
+        close();
+        openColorPanel(surface, anchor);
+      }, null, 'fe-base-link-action');
+    }
+
+    const footer = content.createDiv({ cls: 'fe-base-config-footer fe-base-gantt-workdays-row' });
+    footer.createSpan({ cls: 'fe-base-config-label', text: '仅计算工作日' });
+    const on = !!view.ganttWorkdaysOnly;
+    const toggle = footer.createEl('button', {
+      cls: `fe-base-switch clickable-icon${on ? ' is-checked' : ''}`,
+      attr: { type: 'button', role: 'switch', 'aria-checked': String(on), 'aria-label': '仅计算工作日' },
+    });
+    toggle.addEventListener('click', () => {
+      view.ganttWorkdaysOnly = !view.ganttWorkdaysOnly;
+      changed(surface, refresh);
+    });
+  }, false, { size: 'view' });
+}
+module.exports = {
+  openFilterPanel, openSortPanel, openGroupPanel, openRowHeightPanel, openColorPanel,
+  colorRuleCount, fieldPicker, openKanbanGroupMenu, openCalendarDateMenu, openGanttSettingsPanel,
+};

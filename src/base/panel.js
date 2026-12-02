@@ -177,7 +177,7 @@ function openActionMenu(targetOrEvent, items, options = {}) {
       attr: { type: 'button', role: 'menuitem' },
     });
     if (entry.icon) {
-      const iconEl = item.createSpan({ cls: 'fe-base-action-menu-icon' });
+      const iconEl = item.createSpan({ cls: ['fe-base-action-menu-icon', entry.iconClass || ''].filter(Boolean).join(' ') });
       setIcon(iconEl, entry.icon);
     }
     item.createSpan({ cls: 'fe-base-action-menu-label', text: entry.title || '' });
