@@ -4,6 +4,10 @@ Single-file Feishu/Lark-style multi-dimensional database (`.j-base`) inside Obsi
 
 > Desktop only (`isDesktopOnly: true`). Automatically adapts to Obsidian's UI language (English and Simplified Chinese).
 
+![JBase Grid View](assets/jbase-grid.png)
+
+![JBase Kanban View](assets/jbase-kanban.png)
+
 ## Features
 
 - **Single-file multi-table container (`.j-base`)**: Store multiple related tables, views, field definitions, and records in one local `.j-base` file in your vault.
