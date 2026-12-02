@@ -1,12 +1,14 @@
 const { TextFileView, Notice, normalizePath, setIcon } = require('obsidian');
-const { createDemoDocument, createEmptyDocument, createField, createRow, createView, normalizeDocument, normalizeBaseDocument, duplicateTableDocument, activeTable, fieldById, optionById, filtersForView, isPrimaryView, globalFiltersForView, effectiveSortsForView, effectiveGroupsForView, effectiveRowHeightForView, primaryField, gridFields, orderedFields, orderedRows, sortsForView, groupsForView, parentIdFor, displayValue, urlParts, progressPercent, PROGRESS_COLORS, TYPE_ICONS, emptyValue, visibleRows, removeFieldFromGroup, uid } = require('./model');
-const { openFilterPanel, openSortPanel, openGroupPanel, openRowHeightPanel, openColorPanel, colorRuleCount } = require('./config-panels');
+const { createDemoDocument, createEmptyDocument, createField, createRow, createView, normalizeDocument, normalizeBaseDocument, duplicateTableDocument, activeTable, fieldById, optionById, filtersForView, isPrimaryView, globalFiltersForView, effectiveSortsForView, effectiveGroupsForView, effectiveRowHeightForView, kanbanGroupRule, primaryField, gridFields, orderedFields, orderedRows, sortsForView, groupsForView, parentIdFor, displayValue, urlParts, progressPercent, PROGRESS_COLORS, TYPE_ICONS, emptyValue, visibleRows, removeFieldFromGroup, uid } = require('./model');
+const { openFilterPanel, openSortPanel, openGroupPanel, openRowHeightPanel, openColorPanel, colorRuleCount, openKanbanGroupMenu, openCalendarDateMenu, openGanttSettingsPanel } = require('./config-panels');
 const { TextPrompt, RecordModal, ConfirmModal, FieldGroupModal } = require('./modals');
 const { renderGrid } = require('./grid');
 const { renderKanban } = require('./kanban');
+const { renderCalendar } = require('./calendar');
+const { renderGantt } = require('./gantt');
 const { renderDashboard } = require('./dashboard');
 const { parseCell } = require('./clipboard');
-const { openFieldPanel, openViewPanel } = require('./field-settings');
+const { openFieldPanel, openViewPanel, openKanbanCardConfigPanel } = require('./field-settings');
 const { openFieldEditor, renderRatingStars } = require('./field-editor');
 const { openActionMenu } = require('./panel');
 const { MODIFIED_TIME, CREATED_TIME, isSystemTimeField, modifiedTimeValue, updateModifiedTimes } = require('./modified-time');
@@ -443,7 +445,16 @@ class JDocBaseView extends TextFileView {
     this.doc.views.forEach((view, viewIndex) => {
       const primary = viewIndex === 0;
       const tab = tabs.createEl('button', { cls: `fe-base-tab clickable-icon ${view.id === this.view.id ? 'is-active' : ''}${primary ? ' is-primary-view' : ''}`, attr: { type: 'button', role: 'tab', 'aria-selected': String(view.id === this.view.id) } });
-      setIcon(tab, primary ? 'database' : view.type === 'kanban' ? 'square-kanban' : 'table-2'); tab.appendText(view.name);
+      const viewIcon = primary
+        ? 'database'
+        : view.type === 'kanban'
+          ? 'square-kanban'
+          : view.type === 'calendar'
+            ? 'calendar'
+            : view.type === 'gantt'
+              ? 'bar-chart-horizontal'
+              : 'table-2';
+      setIcon(tab, viewIcon); tab.appendText(view.name);
       tab.draggable = !primary;
       tab.dataset.viewId = view.id;
       tab.addEventListener('click', () => { this.closeConfigPanel?.(); this.visibleLimit = 100; this.resetScrollOnNextRender = true; this.mutate(() => { this.doc.activeViewId = view.id; }); });
@@ -500,8 +511,10 @@ class JDocBaseView extends TextFileView {
     const addView = tabs.createEl('button', { cls: 'fe-base-icon-button clickable-icon', attr: { type: 'button', 'aria-label': '添加视图', title: '添加视图' } }); setIcon(addView, 'plus');
     addView.addEventListener('click', event => {
       openActionMenu(event, [
-        { title: '表格视图', icon: 'table-2', onClick: () => this.addView('grid') },
-        { title: '看板视图', icon: 'square-kanban', onClick: () => this.addView('kanban') },
+        { title: '表格视图', icon: 'table-2', iconClass: 'is-view-grid', onClick: () => this.addView('grid') },
+        { title: '看板视图', icon: 'square-kanban', iconClass: 'is-view-kanban', onClick: () => this.addView('kanban') },
+        { title: '日历视图', icon: 'calendar', iconClass: 'is-view-calendar', onClick: () => this.addView('calendar') },
+        { title: '甘特视图', icon: 'bar-chart-horizontal', iconClass: 'is-view-gantt', onClick: () => this.addView('gantt') },
       ], { label: '添加视图' });
     });
     this.toolbar = main.createDiv({ cls: 'fe-base-toolbar' }); this.renderToolbar();
@@ -525,18 +538,41 @@ class JDocBaseView extends TextFileView {
     const divider = () => this.toolbar.createDiv({ cls: 'fe-base-toolbar-divider', attr: { 'aria-hidden': 'true' } });
     button('添加记录', 'plus', () => this.openAddRecordDrawer(), false, false, 'is-primary-action');
     divider();
-    button('字段配置', 'columns-2', event => openFieldPanel(this, event.currentTarget));
-    button('视图配置', 'settings-2', event => openViewPanel(this, event.currentTarget));
     const filterCount = filtersForView(view).length + globalFiltersForView(this.doc, view, this.primaryView).length;
     const groupCount = effectiveGroupsForView(this.doc, view, this.primaryView).length;
     const sortCount = effectiveSortsForView(this.doc, view, this.primaryView).length;
     const colorCount = colorRuleCount(view, this.doc, this.primaryView);
     const activeRowHeight = effectiveRowHeightForView(this.doc, view, this.primaryView);
-    button(filterCount ? `${filterCount} 筛选` : '筛选', 'filter', event => openFilterPanel(this, event.currentTarget), filterCount > 0);
-    button(groupCount ? groupCount + ' 分组' : '分组', 'layers-2', event => openGroupPanel(this, event.currentTarget), groupCount > 0);
-    button(sortCount ? sortCount + ' 排序' : '排序', 'arrow-up-down', event => openSortPanel(this, event.currentTarget), sortCount > 0);
-    if (view.type === 'grid') button('行高', 'rows-3', event => openRowHeightPanel(this, event.currentTarget), activeRowHeight !== 'low');
-    if (view.type === 'grid') button(colorCount ? colorCount + ' 填色' : '填色', 'paint-bucket', event => openColorPanel(this, event.currentTarget), colorCount > 0, false, colorCount > 0 ? 'is-color-active' : '');
+    if (view.type === 'kanban') {
+      const activeGroup = kanbanGroupRule(this.doc, view, this.primaryView);
+      const label = activeGroup.field ? `分组依据 ${activeGroup.field.name}` : '分组依据';
+      button(label, 'chevron-down-square', event => openKanbanGroupMenu(this, event.currentTarget), !!activeGroup.field);
+      button('卡片配置', 'columns-2', event => openKanbanCardConfigPanel(this, event.currentTarget), !!view.hiddenFields?.length || !!view.showCardFieldNames || view.cardDensity === 'compact');
+      button(filterCount ? `${filterCount} 筛选` : '筛选', 'filter', event => openFilterPanel(this, event.currentTarget), filterCount > 0);
+      button(sortCount ? sortCount + ' 排序' : '排序', 'arrow-up-down', event => openSortPanel(this, event.currentTarget), sortCount > 0);
+    } else if (view.type === 'gantt') {
+      button('字段配置', 'columns-2', event => openFieldPanel(this, event.currentTarget), !!view.hiddenFields?.length);
+      button('甘特图配置', 'sliders-horizontal', event => openGanttSettingsPanel(this, event.currentTarget));
+      button(filterCount ? `${filterCount} 筛选` : '筛选', 'filter', event => openFilterPanel(this, event.currentTarget), filterCount > 0);
+      button(groupCount ? groupCount + ' 分组' : '分组', 'layers-2', event => openGroupPanel(this, event.currentTarget), groupCount > 0);
+      button(sortCount ? sortCount + ' 排序' : '排序', 'arrow-up-down', event => openSortPanel(this, event.currentTarget), sortCount > 0);
+    } else if (view.type === 'calendar') {
+      button('字段配置', 'columns-2', event => openFieldPanel(this, event.currentTarget), !!view.hiddenFields?.length);
+      const dateFields = this.doc.fields.filter(item => item.type === 'date' || isSystemTimeField(item));
+      const activeDateField = (view.dateFieldId && fieldById(this.doc, view.dateFieldId))
+        || dateFields.find(item => item.type === 'date') || dateFields[0] || null;
+      button(activeDateField ? `日期依据 ${activeDateField.name}` : '选择日期字段', 'calendar', event => openCalendarDateMenu(this, event.currentTarget), !!activeDateField);
+      button(filterCount ? `${filterCount} 筛选` : '筛选', 'filter', event => openFilterPanel(this, event.currentTarget), filterCount > 0);
+      button(sortCount ? sortCount + ' 排序' : '排序', 'arrow-up-down', event => openSortPanel(this, event.currentTarget), sortCount > 0);
+    } else {
+      button('字段配置', 'columns-2', event => openFieldPanel(this, event.currentTarget), !!view.hiddenFields?.length);
+      button('视图配置', 'settings-2', event => openViewPanel(this, event.currentTarget));
+      button(filterCount ? `${filterCount} 筛选` : '筛选', 'filter', event => openFilterPanel(this, event.currentTarget), filterCount > 0);
+      button(groupCount ? groupCount + ' 分组' : '分组', 'layers-2', event => openGroupPanel(this, event.currentTarget), groupCount > 0);
+      button(sortCount ? sortCount + ' 排序' : '排序', 'arrow-up-down', event => openSortPanel(this, event.currentTarget), sortCount > 0);
+      button('行高', 'rows-3', event => openRowHeightPanel(this, event.currentTarget), activeRowHeight !== 'low');
+      button(colorCount ? colorCount + ' 填色' : '填色', 'paint-bucket', event => openColorPanel(this, event.currentTarget), colorCount > 0, false, colorCount > 0 ? 'is-color-active' : '');
+    }
     if (this.hasViewChanges) {
       button('清除', 'rotate-ccw', () => this.discardViewConfig());
       button('保存', 'save', () => this.saveViewConfig(), true);
@@ -560,8 +596,11 @@ class JDocBaseView extends TextFileView {
     const view = this.view, rows = visibleRows(this.doc, view, this.primaryView);
     this.visibleRecords = { doc: this.doc, view, rows };
     if (this.resultCount) this.resultCount.textContent = `${rows.length} 条记录`;
-    this.body.classList.toggle('is-grid-view', view.type !== 'kanban');
-    if (view.type === 'kanban') renderKanban(this, this.body, rows); else renderGrid(this, this.body, rows);
+    this.body.classList.toggle('is-grid-view', view.type === 'grid');
+    if (view.type === 'kanban') renderKanban(this, this.body, rows);
+    else if (view.type === 'calendar') renderCalendar(this, this.body, rows);
+    else if (view.type === 'gantt') renderGantt(this, this.body, rows);
+    else renderGrid(this, this.body, rows);
     this.body.scrollLeft = scroll.bodyLeft; this.body.scrollTop = scroll.bodyTop;
     const nextWrapper = this.body.querySelector('.fe-base-grid-wrap');
     if (nextWrapper) { nextWrapper.scrollLeft = scroll.left; nextWrapper.scrollTop = scroll.top; }
@@ -837,6 +876,7 @@ class JDocBaseView extends TextFileView {
           for (const key of ['filters', 'sorts', 'groups', 'colorRules']) if (view[key]) view[key] = clean(view[key]);
           if (view.parentFieldId === field.id) view.parentFieldId = '';
           if (view.frozenFieldId === field.id) delete view.frozenFieldId;
+          for (const key of ['dateFieldId', 'startFieldId', 'endFieldId', 'colorFieldId', 'titleFieldId']) if (view[key] === field.id) delete view[key];
           if (view.fieldOrder) view.fieldOrder = view.fieldOrder.filter(id => id !== field.id);
           if (view.hiddenFields) view.hiddenFields = view.hiddenFields.filter(id => id !== field.id);
           if (view.columnWidths) delete view.columnWidths[field.id];
@@ -1025,10 +1065,37 @@ class JDocBaseView extends TextFileView {
   }
   addImportedTable(document) { this.addTable(document); }
   addField(value) { return this.saveField(value); }
-  addView(type) { this.mutate(() => { const view = createView(type); if (type === 'kanban' && fieldById(this.doc, 'status')) view.groupBy = 'status'; this.doc.views.push(view); this.doc.activeViewId = view.id; }); }
+  addView(type) {
+    this.mutate(() => {
+      const view = createView(type);
+      if (type === 'kanban') {
+        const groupField = fieldById(this.doc, 'status')
+          || this.doc.fields.find(item => item.type === 'singleSelect' || item.type === 'multiSelect')
+          || this.doc.fields[0];
+        if (groupField) view.groupBy = groupField.id;
+      } else if (type === 'calendar') {
+        const dateField = this.doc.fields.find(item => item.type === 'date')
+          || this.doc.fields.find(isSystemTimeField);
+        if (dateField) view.dateFieldId = dateField.id;
+      } else if (type === 'gantt') {
+        const dates = this.doc.fields.filter(item => item.type === 'date');
+        const start = dates[0] || this.doc.fields.find(isSystemTimeField);
+        if (start) {
+          view.startFieldId = start.id;
+          view.endFieldId = (dates[1] || start).id;
+        }
+        const color = fieldById(this.doc, 'status') || this.doc.fields.find(item => item.type === 'singleSelect');
+        if (color) view.colorFieldId = color.id;
+        view.ganttScale = 'day';
+      }
+      this.doc.views.push(view);
+      this.doc.activeViewId = view.id;
+    });
+  }
   addRow(group = null) {
     const values = { ...(group?.values || {}) };
-    if (group && !group.values && this.view.groupBy) values[this.view.groupBy] = fieldById(this.doc, this.view.groupBy)?.type === 'multiSelect' ? [group.id] : group.id;
+    const activeField = kanbanGroupRule(this.doc, this.view, this.primaryView)?.field;
+    if (group && !group.values && activeField) values[activeField.id] = activeField.type === 'multiSelect' ? (group.id ? [group.id] : []) : group.id;
     if (this.visibleLimit >= this.doc.rows.length) this.visibleLimit = this.doc.rows.length + 1;
     this.mutate(() => { this.doc.rows.push(createRow(this.doc.fields, values)); });
   }
@@ -1258,7 +1325,7 @@ class JDocBaseView extends TextFileView {
   openRecord(row) { const fields = this.doc.fields.map(field => field.type === 'link' ? { ...field, recordOptions: this.doc.rows.filter(item => item.id !== row.id).map(item => ({ id: item.id, name: this.display(primaryField(this.doc), item.values[primaryField(this.doc).id]) })) } : field); new RecordModal(this.app, fields, row.values, values => this.mutate(() => { row.values = values; })).open(); }
   moveRowToGroup(row, field, group) {
     if (isSystemTimeField(field)) return;
-    this.mutate(() => { row.values[field.id] = field.type === 'multiSelect' ? [group.id] : group.id; });
+    this.mutate(() => { row.values[field.id] = field.type === 'multiSelect' ? (group.id ? [group.id] : []) : group.id; });
   }
   reorderRow(sourceId, targetId, position = 'after') {
     if (!sourceId || !targetId || sourceId === targetId) return;

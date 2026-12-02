@@ -150,7 +150,8 @@ function createRow(fields, values = {}) {
   };
 }
 function createView(type = 'grid', name) {
-  return { id: uid('view'), name: name || (type === 'kanban' ? '看板视图' : '表格视图'), type, groupBy: type === 'kanban' ? 'status' : '', filter: null, sort: null, search: '', rowHeight: 'low' };
+  const defaultNames = { grid: '表格视图', kanban: '看板视图', calendar: '日历视图', gantt: '甘特视图' };
+  return { id: uid('view'), name: name || defaultNames[type] || '表格视图', type, groupBy: type === 'kanban' ? 'status' : '', filter: null, sort: null, search: '', rowHeight: 'low' };
 }
 function createEmptyDocument(name = '未命名多维表格') {
   const title = { id: 'title', name: '标题', type: 'text', width: 240, options: [] };
@@ -245,7 +246,7 @@ function duplicateTableDocument(table) {
   };
   for (const view of copy.views) {
     view.id = viewIds.get(view.id);
-    for (const key of ['groupBy', 'parentFieldId', 'frozenFieldId']) if (view[key]) view[key] = fieldIds.get(view[key]) || view[key];
+    for (const key of ['groupBy', 'parentFieldId', 'frozenFieldId', 'dateFieldId', 'startFieldId', 'endFieldId', 'colorFieldId', 'titleFieldId']) if (view[key]) view[key] = fieldIds.get(view[key]) || view[key];
     for (const key of ['hiddenFields', 'fieldOrder']) if (view[key]) view[key] = view[key].map(id => fieldIds.get(id) || id);
     for (const key of ['filter', 'sort']) if (view[key]) view[key] = mapRule(view[key]);
     for (const key of ['filters', 'sorts', 'groups', 'colorRules']) if (view[key]) view[key] = view[key].map(mapRule);
@@ -421,6 +422,19 @@ function globalGroupsForView(data, view, primaryView = null) {
 function effectiveGroupsForView(data, view, primaryView = null) {
   return mergeFieldRules(groupsForView(view), globalGroupsForView(data, view, primaryView));
 }
+function kanbanGroupRule(doc, view, primaryView = null) {
+  const groups = effectiveGroupsForView(doc, view, primaryView);
+  const active = groups.find(item => fieldById(doc, item.field));
+  if (active) {
+    return { field: fieldById(doc, active.field), direction: active.direction === 'desc' ? 'desc' : 'asc' };
+  }
+  const fallback = fieldById(doc, view?.groupBy)
+    || doc.fields.find(item => item.id === 'status')
+    || doc.fields.find(item => item.type === 'singleSelect' || item.type === 'multiSelect')
+    || doc.fields[0]
+    || null;
+  return { field: fallback, direction: 'asc' };
+}
 function globalColorRulesForView(data, view, primaryView = null) {
   return globalRules(data, view, primaryView, source => source.colorRules || []);
 }
@@ -519,7 +533,7 @@ module.exports = {
   uid, emptyValue, createField, createRow, createView, createEmptyDocument, createEmptyBase,
   createBaseFromTables, duplicateTableDocument, normalizeBaseDocument, activeTable, createDemoDocument,
   normalizeDocument, fieldById, optionById, displayValue, filtersForView, isPrimaryView, globalFiltersForView,
-  globalSortsForView, effectiveSortsForView, globalGroupsForView, effectiveGroupsForView,
+  globalSortsForView, effectiveSortsForView, globalGroupsForView, effectiveGroupsForView, kanbanGroupRule,
   globalColorRulesForView, effectiveColorRulesForView, inheritedRowHeightForView, effectiveRowHeightForView,
   visibleRows, groupRows,
 };
