@@ -279,6 +279,15 @@ function openColorPanel(surface, anchor) {
       const swatch = colors.createEl('summary', { attr: { 'aria-label': '设置填色颜色' } });
       swatch.style.backgroundColor = resolveFillColor(rule.color);
       const palette = colors.createDiv({ cls: 'fe-base-color-options' });
+      colors.addEventListener('toggle', () => {
+        if (!colors.open) return;
+        for (const other of content.querySelectorAll('.fe-base-color-picker[open]')) {
+          if (other !== colors) other.open = false;
+        }
+        const triggerRect = swatch.getBoundingClientRect(), paletteRect = palette.getBoundingClientRect();
+        palette.style.left = `${Math.max(8, Math.min(triggerRect.left, window.innerWidth - paletteRect.width - 8))}px`;
+        palette.style.top = `${triggerRect.bottom + paletteRect.height + 6 > window.innerHeight ? Math.max(8, triggerRect.top - paletteRect.height - 6) : triggerRect.bottom + 6}px`;
+      });
       for (const [id, name, value] of FILL_COLORS) {
         const option = button(palette, name, () => { rule.color = id; swatch.style.backgroundColor = value; colors.open = false; changed(surface); });
         option.style.backgroundColor = value;

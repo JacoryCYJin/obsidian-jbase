@@ -62,12 +62,15 @@ function matchesCondition(row, data, condition, now = new Date()) {
   if (['singleSelect', 'multiSelect', 'link'].includes(field.type)) {
     const actual = optionIds(field, value), wanted = optionIds(field, expected);
     const any = wanted.some(id => actual.includes(id)), all = wanted.every(id => actual.includes(id));
+    const univ = field.type === 'multiSelect' && field.universalOptionId && field.options?.some(o => o.id === field.universalOptionId) ? field.universalOptionId : null;
+    const hasUniv = !!univ && actual.includes(univ);
+    const wildcardHit = hasUniv && wanted.length > 0 && !wanted.includes(univ);
     if (op === 'is' || op === 'isNot') {
       const equal = all && actual.length === wanted.length;
-      return op === 'is' ? equal : !equal;
+      return op === 'is' ? (equal || wildcardHit) : !equal;
     }
-    if (op === 'all') return all;
-    return op === 'none' ? !any : any;
+    if (op === 'all') return all || wildcardHit;
+    return op === 'none' ? !any : (any || wildcardHit);
   }
   if (field.type === 'checkbox') return op === 'isNot' ? !!value !== (expected === true || expected === 'true') : !!value === (expected === true || expected === 'true');
   const isDate = isDateField(field);

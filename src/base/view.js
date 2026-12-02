@@ -1,5 +1,5 @@
 const { TextFileView, Notice, normalizePath, setIcon } = require('obsidian');
-const { createDemoDocument, createEmptyDocument, createField, createRow, createView, normalizeDocument, normalizeBaseDocument, duplicateTableDocument, activeTable, fieldById, optionById, filtersForView, isPrimaryView, globalFiltersForView, effectiveSortsForView, effectiveGroupsForView, effectiveRowHeightForView, kanbanGroupRule, primaryField, gridFields, orderedFields, orderedRows, sortsForView, groupsForView, parentIdFor, displayValue, urlParts, progressPercent, PROGRESS_COLORS, TYPE_ICONS, emptyValue, visibleRows, removeFieldFromGroup, uid } = require('./model');
+const { createEmptyDocument, createField, createRow, createView, normalizeDocument, normalizeBaseDocument, duplicateTableDocument, activeTable, fieldById, optionById, filtersForView, globalFiltersForView, effectiveSortsForView, effectiveGroupsForView, effectiveRowHeightForView, kanbanGroupRule, primaryField, gridFields, orderedFields, orderedRows, groupsForView, parentIdFor, displayValue, urlParts, progressPercent, PROGRESS_COLORS, visibleRows, removeFieldFromGroup, uid, applyOptionTagStyle, isUniversalOption, toggleMultiSelectValue } = require('./model');
 const { openFilterPanel, openSortPanel, openGroupPanel, openRowHeightPanel, openColorPanel, colorRuleCount, openKanbanGroupMenu, openCalendarDateMenu, openGanttSettingsPanel } = require('./config-panels');
 const { TextPrompt, RecordModal, ConfirmModal, FieldGroupModal } = require('./modals');
 const { renderGrid } = require('./grid');
@@ -9,8 +9,10 @@ const { renderGantt } = require('./gantt');
 const { renderDashboard } = require('./dashboard');
 const { parseCell } = require('./clipboard');
 const { openFieldPanel, openViewPanel, openKanbanCardConfigPanel } = require('./field-settings');
-const { openFieldEditor, renderRatingStars } = require('./field-editor');
+const { renderRatingStars } = require('./field-editor');
 const { openActionMenu } = require('./panel');
+const { openAddRecordDrawer } = require('./record-drawer');
+const { dashboardMenu, tableMenu, fieldMenu, viewMenu, addRecordMenu, recordMenu, openCreateMenu, openSearchPanel, groupMenu } = require('./menus');
 const { MODIFIED_TIME, CREATED_TIME, isSystemTimeField, modifiedTimeValue, updateModifiedTimes } = require('./modified-time');
 
 const VIEW_TYPE = 'jbase';
@@ -272,16 +274,7 @@ class JDocBaseView extends TextFileView {
       });
     }).open();
   }
-  dashboardMenu(dashboard, event) {
-    openActionMenu(event, [
-      { title: '重命名', icon: 'pencil', onClick: () => new TextPrompt(this.app, '重命名仪表盘', dashboard.name, name => this.mutate(() => { dashboard.name = name; })).open() },
-      { separator: true },
-      { title: '删除仪表盘', icon: 'trash-2', danger: true, onClick: () => new ConfirmModal(this.app, '删除仪表盘', `确定删除仪表盘「${dashboard.name}」吗？`, () => this.mutate(() => {
-        this.base.dashboards = (this.base.dashboards || []).filter(item => item.id !== dashboard.id);
-        if (this.base.activeDashboardId === dashboard.id) this.base.activeDashboardId = null;
-      })).open() },
-    ], { label: '仪表盘操作' });
-  }
+  dashboardMenu(dashboard, event) { dashboardMenu(this, dashboard, event); }
   addTable(document) {
     const table = normalizeDocument(JSON.parse(JSON.stringify(document)));
     if (this.base?.tables.some(item => item.id === table.id)) throw new Error('数据表 ID 已存在，请重新导入。');
@@ -326,30 +319,7 @@ class JDocBaseView extends TextFileView {
     input.addEventListener('blur', () => finish(true));
     input.focus(); input.select();
   }
-  tableMenu(table, event) {
-    const anchor = event.currentTarget;
-    for (const previous of document.querySelectorAll('.fe-base-table-menu')) previous.feBaseClose ? previous.feBaseClose() : previous.remove();
-    const menu = document.body.createDiv({ cls: 'fe-base-table-menu', attr: { role: 'menu', 'aria-label': `${table.name}操作` } });
-    let closed = false;
-    const close = () => {
-      if (closed) return; closed = true; menu.remove();
-      document.removeEventListener('pointerdown', dismiss, true); document.removeEventListener('keydown', keydown, true);
-    };
-    menu.feBaseClose = close;
-    for (const [label, icon, run] of [
-      ['重命名', 'pencil', () => this.renameTable(table, anchor.closest('.fe-base-sidebar-item'))],
-      ['复制数据表', 'copy', () => this.duplicateTable(table)],
-    ]) {
-      const item = menu.createEl('button', { cls: 'fe-base-table-menu-item clickable-icon', attr: { type: 'button', role: 'menuitem' } });
-      setIcon(item, icon); item.appendText(label); item.addEventListener('click', () => { close(); run(); });
-    }
-    const rect = anchor.getBoundingClientRect(), box = menu.getBoundingClientRect();
-    const left = rect.right + 6 + box.width + 8 <= window.innerWidth ? rect.right + 6 : rect.left - box.width - 6;
-    menu.style.left = `${Math.max(8, left)}px`; menu.style.top = `${Math.max(8, Math.min(rect.top - 4, window.innerHeight - box.height - 8))}px`;
-    const dismiss = event => { if (!menu.contains(event.target) && !anchor.contains(event.target)) close(); };
-    const keydown = event => { if (event.key === 'Escape') { event.stopPropagation(); close(); anchor.focus(); } };
-    document.addEventListener('pointerdown', dismiss, true); document.addEventListener('keydown', keydown, true);
-  }
+  tableMenu(table, event) { tableMenu(this, table, event); }
   render() {
     if (!this.doc) return;
     const prevWrap = this.body?.querySelector('.fe-base-grid-wrap');
@@ -608,7 +578,7 @@ class JDocBaseView extends TextFileView {
   display(field, value) { return displayValue(field, value); }
   optionTag(field, id) {
     const option = optionById(field, id), tag = document.createElement('span');
-    tag.className = `fe-base-tag fe-base-tag-${option?.color || 'gray'}`; tag.textContent = option?.name || id || '未填写'; return tag;
+    tag.className = 'fe-base-tag'; tag.textContent = option?.name || id || '未填写'; applyOptionTagStyle(tag, option?.color, { isUniversal: isUniversalOption(field, option) }); return tag;
   }
   cellEditor(row, field) {
     const value = row.values[field.id];
@@ -756,53 +726,24 @@ class JDocBaseView extends TextFileView {
   editMultiSelect(button, row, field, paint) {
     document.querySelector('.fe-base-multiselect')?.remove();
     const panel = document.body.createDiv({ cls: 'fe-base-multiselect', attr: { role: 'dialog', 'aria-label': `编辑${field.name}` } });
+    const checkMap = new Map();
     for (const option of field.options) {
       const label = panel.createEl('label'); const input = label.createEl('input', { attr: { type: 'checkbox' } }); input.checked = (row.values[field.id] || []).includes(option.id);
+      checkMap.set(option.id, input);
       label.appendChild(this.optionTag(field, option.id));
-      input.addEventListener('change', () => this.mutate(() => { row.values[field.id] = input.checked ? [...new Set([...(row.values[field.id] || []), option.id])] : (row.values[field.id] || []).filter(id => id !== option.id); paint(); }, false));
+      input.addEventListener('change', () => this.mutate(() => {
+        const next = toggleMultiSelectValue(field, row.values[field.id], option.id, input.checked);
+        row.values[field.id] = next;
+        for (const [optId, cb] of checkMap) cb.checked = next.includes(optId);
+        paint();
+      }, false));
     }
     const rect = button.getBoundingClientRect(), box = panel.getBoundingClientRect();
     panel.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - box.width - 8))}px`; panel.style.top = `${Math.min(window.innerHeight - box.height - 8, rect.bottom + 4)}px`;
     const dismiss = event => { if (!panel.contains(event.target) && event.target !== button) { panel.remove(); document.removeEventListener('pointerdown', dismiss, true); this.renderBody(); } };
     document.addEventListener('pointerdown', dismiss, true);
   }
-  fieldMenu(field, event) {
-    this.beginViewEdit();
-    const anchor = event.currentTarget?.closest?.('th,button') || event.target?.closest?.('th,button') || this.root;
-    const fields = gridFields(this.doc, this.view), index = fields.indexOf(field);
-    const items = [
-      { title: '编辑字段', icon: 'pencil', onClick: () => openFieldEditor(this, anchor, field, value => this.saveField(value, field.id)) },
-      { title: '重命名字段', icon: 'type', onClick: () => new TextPrompt(this.app, '重命名字段', field.name, name => this.mutate(() => { field.name = name; })).open() },
-      { title: '新增字段', icon: 'plus', onClick: () => openFieldEditor(this, anchor, null, value => this.addField(value)) },
-      { separator: true },
-    ];
-    if (field.id !== primaryField(this.doc).id) {
-      items.push({ title: '隐藏字段', icon: 'eye-off', onClick: () => this.mutateView(() => {
-        this.view.hiddenFields = [...new Set([...(this.view.hiddenFields || []), field.id])];
-      }) });
-      if (index > 1) items.push({ title: '向左移动', icon: 'arrow-left', onClick: () => this.moveColumn(field, -1) });
-      if (index < fields.length - 1) items.push({ title: '向右移动', icon: 'arrow-right', onClick: () => this.moveColumn(field, 1) });
-    }
-    items.push({ title: '冻结至此列', icon: 'pin', onClick: () => this.mutateView(() => { this.view.frozenFieldId = field.id; }) });
-    if (this.view.frozenFieldId) items.push({ title: '取消冻结', icon: 'pin-off', onClick: () => this.mutateView(() => { delete this.view.frozenFieldId; }) });
-    for (const hidden of this.doc.fields.filter(item => this.view.hiddenFields?.includes(item.id))) {
-      items.push({ title: '显示字段：' + hidden.name, icon: 'eye', onClick: () => this.mutateView(() => {
-        this.view.hiddenFields = this.view.hiddenFields.filter(id => id !== hidden.id);
-      }) });
-    }
-    items.push(
-      { separator: true },
-      { title: '升序', icon: 'arrow-up', onClick: () => this.mutateView(() => { this.view.sort = null; this.view.sorts = [{ field: field.id, direction: 'asc' }]; this.view.autoSort = true; }) },
-      { title: '降序', icon: 'arrow-down', onClick: () => this.mutateView(() => { this.view.sort = null; this.view.sorts = [{ field: field.id, direction: 'desc' }]; this.view.autoSort = true; }) },
-      { title: '整列填色', icon: 'paint-bucket', onClick: () => this.mutateView(() => {
-        this.view.colorRules = [...(this.view.colorRules || []), { field: field.id, target: 'column', color: 'yellow' }];
-      }) },
-    );
-    if (field.id !== primaryField(this.doc).id) {
-      items.push({ separator: true }, { title: '删除字段', icon: 'trash-2', danger: true, onClick: () => this.deleteField(field) });
-    }
-    openActionMenu(event, items, { label: '字段菜单' });
-  }
+  fieldMenu(field, event) { fieldMenu(this, field, event); }
   moveColumn(field, direction) {
     const fields = gridFields(this.doc, this.view), index = fields.indexOf(field), next = index + direction;
     if (index < 1 || next < 1 || next >= fields.length) return;
@@ -911,41 +852,9 @@ class JDocBaseView extends TextFileView {
       view.name = name; const key = this.viewKey(view); if (this.viewDrafts.has(key)) this.viewDrafts.get(key).name = name;
     })).open();
   }
-  viewMenu(view, event) {
-    const items = [
-      { title: '重命名', icon: 'pencil', onClick: () => this.renameView(view) },
-      { title: '复制视图', icon: 'copy', onClick: () => this.mutate(() => {
-        const copy = this.stripGlobalFlags({ ...JSON.parse(JSON.stringify(this.viewDrafts.get(this.viewKey(view)) || view)), id: uid('view'), name: view.name + ' 副本' });
-        this.doc.views.splice(this.doc.views.indexOf(view) + 1, 0, copy); this.doc.activeViewId = copy.id;
-      }) },
-    ];
-    if (this.doc.views.length > 1 && !isPrimaryView(this.doc, view)) {
-      items.push({ separator: true }, { title: '删除视图', icon: 'trash-2', danger: true, onClick: () => new ConfirmModal(this.app, '删除视图', `删除“${view.name}”的配置，保留数据表内记录。`, () => this.mutate(() => {
-        this.doc.views = this.doc.views.filter(item => item.id !== view.id); this.viewDrafts.delete(this.viewKey(view));
-        if (this.doc.activeViewId === view.id) this.doc.activeViewId = this.doc.views[0].id;
-      })).open() });
-    }
-    openActionMenu(event, items, { label: '视图菜单' });
-  }
-  addRecordMenu(event) {
-    const items = [{ title: '添加记录', icon: 'plus', onClick: () => this.addRow() }];
-    const row = this.doc.rows.find(row => row.id === this.activeRowId);
-    if (row) items.push({ title: '添加子记录', icon: 'corner-down-right', onClick: () => this.addSubRow(row) });
-    openActionMenu(event, items, { label: '添加记录' });
-  }
-  recordMenu(row, event) {
-    event.preventDefault();
-    openActionMenu(event, [
-      { title: '展开记录详情', icon: 'maximize-2', onClick: () => this.openRecord(row) },
-      { separator: true },
-      { title: '在上方插入记录', icon: 'arrow-up-to-line', onClick: () => this.insertRowRelative(row, 0) },
-      { title: '在下方插入记录', icon: 'arrow-down-to-line', onClick: () => this.insertRowRelative(row, 1) },
-      { title: '添加子记录', icon: 'corner-down-right', onClick: () => this.addSubRow(row) },
-      { separator: true },
-      { title: '复制记录', icon: 'copy', onClick: () => this.duplicateRow(row) },
-      { title: '删除记录', icon: 'trash-2', danger: true, onClick: () => this.deleteRows(this.selected.has(row.id) ? [...this.selected] : [row.id]) },
-    ], { label: '记录操作' });
-  }
+  viewMenu(view, event) { viewMenu(this, view, event); }
+  addRecordMenu(event) { addRecordMenu(this, event); }
+  recordMenu(row, event) { recordMenu(this, row, event); }
   insertRowRelative(target, offset = 1) {
     const inherited = {};
     for (const group of groupsForView(this.view)) {
@@ -979,91 +888,14 @@ class JDocBaseView extends TextFileView {
     }
     openActionMenu(button, items, { label: '关联记录' });
   }
-  openCreateMenu(event) {
-    this.closeConfigPanel?.();
-    const anchor = event.currentTarget, menu = document.body.createDiv({ cls: 'fe-base-create-menu', attr: { role: 'dialog', 'aria-label': '新建与导入' } });
-    for (const [section, label, icon, run] of [
-      ['新建', '数据表', 'table-2', () => this.createSource()],
-      ['', '仪表盘', 'layout-dashboard', () => this.createDashboard()],
-    ]) {
-      if (section) menu.createDiv({ cls: 'fe-base-create-label', text: section });
-      const item = menu.createEl('button', { cls: 'fe-base-create-item clickable-icon', attr: { type: 'button' } }); setIcon(item, icon); item.appendText(label);
-      const arrow = item.createSpan({ cls: 'fe-base-create-arrow' }); setIcon(arrow, 'chevron-right');
-      item.addEventListener('click', () => { close(); run(); });
-    }
-    const close = () => { menu.remove(); document.removeEventListener('pointerdown', dismiss, true); document.removeEventListener('keydown', keydown, true); };
-    const dismiss = event => { if (!menu.contains(event.target) && !anchor.contains(event.target)) close(); };
-    const keydown = event => { if (event.key === 'Escape') close(); };
-    const rect = anchor.getBoundingClientRect(), box = menu.getBoundingClientRect();
-    const position = () => {
-      if (!menu.isConnected) return;
-      const rect = anchor.getBoundingClientRect(), box = menu.getBoundingClientRect();
-      menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - box.width - 8))}px`; menu.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - box.height - 8))}px`;
-    };
-    position(); requestAnimationFrame(position); window.setTimeout(position, 50);
-    document.addEventListener('pointerdown', dismiss, true); document.addEventListener('keydown', keydown, true);
-  }
-  openSearchPanel(event) {
-    if (this.searchPanel?.isConnected) {
-      this.searchPanel.feBaseClose ? this.searchPanel.feBaseClose() : this.searchPanel.remove();
-      return;
-    }
-    if (this.searchPanel) this.searchPanel.remove();
-    const anchor = event.currentTarget;
-    const panel = document.body.createDiv({ cls: 'fe-base-search-popover', attr: { role: 'dialog', 'aria-label': '搜索记录' } }); this.searchPanel = panel;
-    const box = panel.createDiv({ cls: 'fe-base-search-box' });
-    const icon = box.createSpan({ cls: 'fe-base-search-icon' });
-    setIcon(icon, 'search');
-    const input = box.createEl('input', { attr: { type: 'search', placeholder: '在数据表中查找', 'aria-label': '搜索记录' } }); input.value = this.view.search || '';
-    let current = 0;
-    const nav = box.createDiv({ cls: 'fe-base-search-nav' });
-    const prevBtn = nav.createEl('button', { cls: 'fe-base-icon-button clickable-icon', attr: { type: 'button', 'aria-label': '上一个匹配项', title: '上一个匹配项' } }); setIcon(prevBtn, 'chevron-left');
-    const counter = nav.createSpan({ cls: 'fe-base-search-counter' });
-    const nextBtn = nav.createEl('button', { cls: 'fe-base-icon-button clickable-icon', attr: { type: 'button', 'aria-label': '下一个匹配项', title: '下一个匹配项' } }); setIcon(nextBtn, 'chevron-right');
-    const go = direction => {
-      const result = this.visibleRecords;
-      if (result?.doc !== this.doc || result?.view !== this.view) this.renderBody();
-      const rows = this.visibleRecords.rows;
-      if (!rows.length) { counter.textContent = '0/0'; return; }
-      current = (current + direction + rows.length) % rows.length;
-      const row = rows[current];
-      const element = this.grid?.revealRow(row.id, current);
-      element?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      this.activateRow(row.id);
-      counter.textContent = `${current + 1}/${rows.length}`;
-    };
-    const update = () => {
-      this.view.search = input.value;
-      this.visibleLimit = 100;
-      this.renderBody();
-      const count = this.visibleRecords.rows.length;
-      current = 0;
-      counter.textContent = `${count ? 1 : 0}/${count}`;
-    };
-    input.addEventListener('input', update);
-    input.addEventListener('keydown', event => {
-      if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); go(1); }
-    });
-    prevBtn.addEventListener('click', () => go(-1));
-    nextBtn.addEventListener('click', () => go(1));
-    const closeButton = panel.createEl('button', { cls: 'fe-base-icon-button clickable-icon fe-base-search-close', attr: { type: 'button', 'aria-label': '关闭搜索', title: '关闭搜索' } }); setIcon(closeButton, 'x');
-    const close = () => { panel.remove(); if (this.searchPanel === panel) this.searchPanel = null; document.removeEventListener('pointerdown', dismiss, true); document.removeEventListener('keydown', keydown, true); };
-    panel.feBaseClose = close;
-    closeButton.addEventListener('click', close);
-    const dismiss = event => { if (!panel.contains(event.target) && !anchor.contains(event.target)) close(); };
-    const keydown = event => { if (event.key === 'Escape') { event.stopPropagation(); close(); anchor.focus(); } };
-    const rect = anchor.getBoundingClientRect(), boxRect = panel.getBoundingClientRect();
-    panel.style.left = `${Math.max(8, Math.min(rect.right - boxRect.width, window.innerWidth - boxRect.width - 8))}px`; panel.style.top = `${rect.bottom + 6}px`;
-    document.addEventListener('pointerdown', dismiss, true); document.addEventListener('keydown', keydown, true);
-    update(); input.focus();
-  }
+  openCreateMenu(event) { openCreateMenu(this, event); }
+  openSearchPanel(event) { openSearchPanel(this, event); }
   createSource() {
     new TextPrompt(this.app, '新建数据表', '未命名数据表', name => {
       try { this.addTable(createEmptyDocument(name)); }
       catch (error) { console.error('JDoc Base create table:', error); new Notice('新建数据表失败：' + error.message); }
     }).open();
   }
-  addImportedTable(document) { this.addTable(document); }
   addField(value) { return this.saveField(value); }
   addView(type) {
     this.mutate(() => {
@@ -1099,185 +931,7 @@ class JDocBaseView extends TextFileView {
     if (this.visibleLimit >= this.doc.rows.length) this.visibleLimit = this.doc.rows.length + 1;
     this.mutate(() => { this.doc.rows.push(createRow(this.doc.fields, values)); });
   }
-  openAddRecordDrawer() {
-    this.closeConfigPanel?.();
-    if (this.recordDrawer?.isConnected) {
-      this.closeRecordDrawer?.();
-      return;
-    }
-    this.closeRecordDrawer?.();
-    if (!this.doc) return;
-    const fields = orderedFields(this.doc, this.view);
-    const primary = primaryField(this.doc);
-    let draft = createRow(this.doc.fields).values;
-    let keepOpen = false;
-
-    const drawer = this.contentEl.createDiv({ cls: 'fe-base-record-drawer', attr: { role: 'dialog', 'aria-label': '添加记录' } });
-    this.recordDrawer = drawer;
-    const close = () => {
-      document.querySelector('.fe-base-multiselect')?.remove();
-      drawer.remove();
-      if (this.recordDrawer === drawer) this.recordDrawer = null;
-      this.closeRecordDrawer = null;
-      document.removeEventListener('keydown', onKeydown, true);
-    };
-    const onKeydown = event => {
-      if (event.key === 'Escape' && !document.querySelector('.fe-base-multiselect')) {
-        event.stopPropagation(); close();
-      }
-    };
-    this.closeRecordDrawer = close;
-    document.addEventListener('keydown', onKeydown, true);
-
-    const topBar = drawer.createDiv({ cls: 'fe-base-drawer-topbar' });
-    const closeBtn = topBar.createEl('button', { cls: 'fe-base-icon-button clickable-icon', attr: { type: 'button', 'aria-label': '关闭' } });
-    setIcon(closeBtn, 'x');
-    closeBtn.addEventListener('click', close);
-
-    const body = drawer.createDiv({ cls: 'fe-base-drawer-body' });
-    const titleEl = body.createDiv({ cls: 'fe-base-drawer-title', text: '未命名记录' });
-    const list = body.createDiv({ cls: 'fe-base-drawer-fields' });
-
-    const syncTitle = () => {
-      const text = this.display(primary, draft[primary.id]).trim();
-      titleEl.textContent = text || '未命名记录';
-      titleEl.classList.toggle('is-placeholder', !text);
-    };
-
-    const openOptionPicker = (anchor, field, multi, onChange) => {
-      document.querySelector('.fe-base-multiselect')?.remove();
-      const panel = document.body.createDiv({ cls: `fe-base-multiselect ${multi ? '' : 'fe-base-single-select'}`, attr: { role: 'dialog', 'aria-label': `选择${field.name}` } });
-      const closePicker = () => { panel.remove(); document.removeEventListener('pointerdown', dismiss, true); };
-      if (!multi) {
-        const emptyBtn = panel.createEl('button', { cls: 'fe-base-select-empty clickable-icon', attr: { type: 'button' }, text: '未填写' });
-        emptyBtn.addEventListener('click', () => { draft[field.id] = ''; closePicker(); onChange(); });
-        for (const option of field.options || []) {
-          const btn = panel.createEl('button', { cls: 'fe-base-select-option clickable-icon', attr: { type: 'button' } });
-          btn.appendChild(this.optionTag(field, option.id));
-          btn.addEventListener('click', () => { draft[field.id] = option.id; closePicker(); onChange(); });
-        }
-      } else {
-        for (const option of field.options || []) {
-          const label = panel.createEl('label');
-          const check = label.createEl('input', { attr: { type: 'checkbox' } });
-          check.checked = (draft[field.id] || []).includes(option.id);
-          label.appendChild(this.optionTag(field, option.id));
-          check.addEventListener('change', () => {
-            const cur = Array.isArray(draft[field.id]) ? draft[field.id] : [];
-            draft[field.id] = check.checked ? [...new Set([...cur, option.id])] : cur.filter(id => id !== option.id);
-            onChange();
-          });
-        }
-      }
-      const rect = anchor.getBoundingClientRect(), box = panel.getBoundingClientRect();
-      panel.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - box.width - 8))}px`;
-      panel.style.top = `${Math.min(window.innerHeight - box.height - 8, rect.bottom + 4)}px`;
-      const dismiss = event => { if (!panel.contains(event.target) && !anchor.contains(event.target)) closePicker(); };
-      document.addEventListener('pointerdown', dismiss, true);
-    };
-
-    const renderFields = () => {
-      list.replaceChildren();
-      syncTitle();
-      let firstInput = null;
-      for (const field of fields) {
-        const rowEl = list.createDiv({ cls: 'fe-base-drawer-row' });
-        const label = rowEl.createDiv({ cls: 'fe-base-drawer-label' });
-        setIcon(label, TYPE_ICONS[field.type] || 'type');
-        label.createSpan({ text: field.name });
-        const control = rowEl.createDiv({ cls: 'fe-base-drawer-control' });
-
-        if (isSystemTimeField(field)) {
-          control.createSpan({ cls: 'fe-base-drawer-readonly', text: '提交后自动生成' });
-        } else if (field.type === 'singleSelect' || field.type === 'multiSelect') {
-          const isMulti = field.type === 'multiSelect';
-          const trigger = control.createEl('button', { cls: 'fe-base-drawer-select clickable-icon', attr: { type: 'button' } });
-          const paintSelect = () => {
-            trigger.replaceChildren();
-            const vals = isMulti ? (Array.isArray(draft[field.id]) ? draft[field.id] : []) : (draft[field.id] ? [draft[field.id]] : []);
-            if (!vals.length) {
-              trigger.createSpan({ cls: 'fe-base-drawer-placeholder', text: '请选择选项' });
-            } else {
-              for (const id of vals) {
-                const tag = this.optionTag(field, id);
-                const clear = tag.createEl('span', { cls: 'fe-base-drawer-tag-x', text: '×' });
-                clear.addEventListener('click', event => {
-                  event.stopPropagation();
-                  draft[field.id] = isMulti ? vals.filter(item => item !== id) : '';
-                  paintSelect();
-                });
-                trigger.appendChild(tag);
-              }
-            }
-          };
-          paintSelect();
-          trigger.addEventListener('click', () => openOptionPicker(trigger, field, isMulti, paintSelect));
-        } else if (field.type === 'checkbox') {
-          const input = control.createEl('input', { attr: { type: 'checkbox', 'aria-label': field.name } });
-          input.checked = !!draft[field.id];
-          input.addEventListener('change', () => { draft[field.id] = input.checked; });
-        } else if (field.type === 'rating') {
-          const paintRating = () => {
-            control.replaceChildren();
-            renderRatingStars(control, field, draft[field.id], next => { draft[field.id] = next; paintRating(); });
-          };
-          paintRating();
-        } else if (field.type === 'link') {
-          const sel = control.createEl('select', { cls: 'fe-base-drawer-input', attr: { 'aria-label': field.name } });
-          sel.createEl('option', { value: '', text: '请选择记录' });
-          for (const candidate of this.doc.rows) {
-            const labelText = this.display(primary, candidate.values[primary.id]) || candidate.id;
-            sel.createEl('option', { value: candidate.id, text: labelText });
-          }
-          sel.value = draft[field.id]?.[0] || '';
-          sel.addEventListener('change', () => { draft[field.id] = sel.value ? [sel.value] : []; });
-        } else if (field.type === 'date') {
-          const input = control.createEl('input', { cls: 'fe-base-drawer-input', attr: { type: 'date', 'aria-label': field.name } });
-          input.value = draft[field.id] || '';
-          input.addEventListener('input', () => { draft[field.id] = input.value; });
-        } else if (['number', 'currency', 'progress'].includes(field.type)) {
-          const input = control.createEl('input', { cls: 'fe-base-drawer-input', attr: { type: 'number', step: 'any', placeholder: '请输入数值', 'aria-label': field.name } });
-          input.value = draft[field.id] === '' || draft[field.id] == null ? '' : String(draft[field.id]);
-          input.addEventListener('input', () => { draft[field.id] = input.value === '' ? '' : Number(input.value); });
-        } else if (field.type === 'url') {
-          const input = control.createEl('input', { cls: 'fe-base-drawer-input', attr: { type: 'url', placeholder: '请输入超链接', 'aria-label': field.name } });
-          input.value = urlParts(draft[field.id]).url;
-          input.addEventListener('input', () => { draft[field.id] = input.value.trim(); });
-        } else {
-          const input = control.createEl('textarea', { cls: 'fe-base-drawer-textarea', attr: { rows: '1', placeholder: '请输入内容', 'aria-label': field.name } });
-          input.value = draft[field.id] || '';
-          input.addEventListener('input', () => {
-            draft[field.id] = input.value;
-            if (field === primary) syncTitle();
-          });
-          if (!firstInput) firstInput = input;
-        }
-      }
-      if (firstInput) queueMicrotask(() => firstInput.focus());
-    };
-
-    const footer = drawer.createDiv({ cls: 'fe-base-drawer-footer' });
-    const submitBtn = footer.createEl('button', { cls: 'fe-base-drawer-submit', attr: { type: 'button' }, text: '提交' });
-    const contLabel = footer.createEl('label', { cls: 'fe-base-drawer-continue' });
-    const contCheck = contLabel.createEl('input', { attr: { type: 'checkbox' } });
-    contLabel.appendText('提交后继续添加记录');
-    contCheck.addEventListener('change', () => { keepOpen = contCheck.checked; });
-
-    submitBtn.addEventListener('click', () => {
-      const payload = JSON.parse(JSON.stringify(draft));
-      if (this.visibleLimit >= this.doc.rows.length) this.visibleLimit = this.doc.rows.length + 1;
-      this.mutate(() => { this.doc.rows.push(createRow(this.doc.fields, payload)); });
-      new Notice('已添加记录');
-      if (keepOpen) {
-        draft = createRow(this.doc.fields).values;
-        renderFields();
-      } else {
-        close();
-      }
-    });
-
-    renderFields();
-  }
+  openAddRecordDrawer() { openAddRecordDrawer(this); }
   addSubRow(parent) {
     let depth = 0, current = parent;
     const visited = new Set();
@@ -1296,14 +950,7 @@ class JDocBaseView extends TextFileView {
     this.collapsedRows.delete(this.rowCollapseKey(parent.id)); this.saveCollapseState();
     this.mutate(() => { this.doc.rows.splice(this.doc.rows.indexOf(parent) + 1, 0, child); });
   }
-  groupMenu(key, event) {
-    const prefix = JSON.parse(key), descendant = value => { const path = JSON.parse(value); return path.length > prefix.length && prefix.every((part, index) => path[index] === part); };
-    openActionMenu(event, [
-      { title: '展开该分组的子分组', icon: 'chevrons-down', onClick: () => { for (const value of this.collapsed) if (descendant(value)) this.collapsed.delete(value); this.collapsed.delete(key); this.renderAfterCollapse(); } },
-      { title: '收起该分组的子分组', icon: 'chevrons-up', onClick: () => { for (const row of this.grid.table.querySelectorAll('[data-group-key]')) if (descendant(row.dataset.groupKey)) this.collapsed.add(row.dataset.groupKey); this.renderAfterCollapse(); } },
-      { title: '收起该分组', icon: 'chevron-up', onClick: () => { this.collapsed.add(key); this.renderAfterCollapse(); } },
-    ], { label: '分组操作' });
-  }
+  groupMenu(key, event) { groupMenu(this, key, event); }
   duplicateRow(row) { this.mutate(() => { const copy = { id: uid('row'), parentId: row.parentId || null, values: JSON.parse(JSON.stringify(row.values)) }; this.doc.rows.splice(this.doc.rows.indexOf(row) + 1, 0, copy); }); }
   activateRow(id) {
     this.activeRowId = id;
