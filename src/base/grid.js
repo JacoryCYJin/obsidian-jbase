@@ -6,7 +6,10 @@ const { GridInteraction } = require('./interaction');
 const { isSystemTimeField } = require('./modified-time');
 const { groupRows, effectiveGroupsForView, effectiveRowHeightForView, globalColorRulesForView, parentIdFor, fieldById, primaryField, gridFields, columnWidth, removeFieldFromGroup, summaryOptionsFor, computeSummary, TYPE_ICONS, applyOptionTagStyle, isUniversalOption } = require('./model');
 
-const SCROLL_BATCH = 40;
+const ROW_HEIGHTS = { low: 36, medium: 52, high: 72, extra: 104 };
+const GROUP_HEIGHT = 32;
+const GROUP_SUMMARY_HEIGHT = 28;
+const OVERSCAN_ROWS = 12;
 const iconTemplates = new Map();
 function appendCachedIcon(parent, icon) {
   let template = iconTemplates.get(icon);
@@ -99,9 +102,10 @@ function renderRecord(surface, row, fields, primary) {
   checkbox.addEventListener('change', () => {
     checkbox.checked ? surface.selected.add(row.id) : surface.selected.delete(row.id);
     if (!checkbox.checked && surface.activeRowId === row.id) surface.activeRowId = null;
-    surface.renderToolbar(); surface.renderBody();
+    surface.syncRowSelection([row.id]);
   });
   let title;
+  const cells = [];
   for (const field of fields) {
     const td = tr.createEl('td'); td.dataset.fieldId = field.id; td.dataset.rowId = row.id; td.setAttribute('role', 'gridcell'); td.style.width = `${columnWidth(view, field)}px`; td.style.minWidth = td.style.width; td.classList.toggle('fe-base-checkbox-column', field.type === 'checkbox');
     if (isSystemTimeField(field)) td.setAttribute('aria-readonly', 'true');
@@ -112,8 +116,9 @@ function renderRecord(surface, row, fields, primary) {
       const recordActions = title.createSpan({ cls: 'fe-base-record-actions' });
       iconButton(recordActions, '添加子项目', 'plus', () => surface.addSubRow(row));
     } else td.appendChild(surface.cellEditor(row, field));
+    cells.push(td);
   }
-  return { element: tr, number, title };
+  return { element: tr, number, title, checkbox, cells, rowId: row.id };
 }
 
 function updateRecordOutline(surface, entry, record) {
@@ -191,7 +196,9 @@ function renderGrid(surface, host, allRows) {
   const { doc, view } = surface;
   const grouping = effectiveGroupsForView(doc, view, surface.primaryView), fields = gridFields(doc, view), primary = primaryField(doc);
   const wrapper = host.createDiv({ cls: 'fe-base-grid-wrap' });
-  const table = wrapper.createEl('table', { cls: 'fe-base-grid' }); table.dataset.rowHeight = effectiveRowHeightForView(doc, view, surface.primaryView);
+  const rowHeightMode = effectiveRowHeightForView(doc, view, surface.primaryView);
+  const rowHeightPx = ROW_HEIGHTS[rowHeightMode] || ROW_HEIGHTS.low;
+  const table = wrapper.createEl('table', { cls: 'fe-base-grid' }); table.dataset.rowHeight = rowHeightMode;
   const caption = table.createEl('caption', { cls: 'fe-base-sr-only', text: doc.name }); caption.id = `fe-base-grid-caption-${doc.id}`;
   table.setAttribute('aria-labelledby', caption.id);
   const colgroup = table.createEl('colgroup');
@@ -305,11 +312,11 @@ function renderGrid(surface, host, allRows) {
     collectGroups(roots);
     return sections;
   };
-  const createSection = section => {
-    const body = document.createElement('tbody');
-    if (!section.group) return { body, rows: new Map(), rowNodes: [], renderedCount: 0 };
-    const { group, key, level, collapsed, inherited, field } = section;
-    const groupRow = body.createEl('tr', { cls: 'fe-base-group-row' }); groupRow.dataset.groupKey = key;
+  const createGroupRow = section => {
+    const { group, key, level, collapsed, inherited, field, total } = section;
+    const groupRow = document.createElement('tr');
+    groupRow.className = 'fe-base-group-row';
+    groupRow.dataset.groupKey = key;
     const cell = groupRow.createEl('td', { attr: { colspan: fields.length + 1 } });
     const header = cell.createDiv({ cls: 'fe-base-group-header' });
     header.style.paddingLeft = (8 + level * 22) + 'px';
@@ -317,20 +324,25 @@ function renderGrid(surface, host, allRows) {
     setIcon(toggle, collapsed ? 'chevron-right' : 'chevron-down');
     if (group.option) applyOptionTagStyle(toggle.createSpan({ cls: 'fe-base-tag', text: group.label }), group.option.color, { isUniversal: isUniversalOption(field, group.option) });
     else toggle.createSpan({ text: group.label });
-    const count = toggle.createSpan({ cls: 'fe-base-group-count' });
+    toggle.createSpan({ cls: 'fe-base-group-count', text: `${total} 条` });
     toggle.addEventListener('click', () => { collapsed ? surface.collapsed.delete(key) : surface.collapsed.add(key); surface.renderAfterCollapse(); });
     if (!isSystemTimeField(field)) iconButton(header, '在此分组添加记录', 'plus', () => surface.addRow({ values: inherited }));
     const menu = header.createEl('button', { cls: 'fe-base-icon-button clickable-icon', attr: { type: 'button', 'aria-label': '分组更多操作' } });
     menu.addEventListener('click', event => surface.groupMenu(key, event));
-    return { body, count };
+    return { element: groupRow };
   };
   const forgetRow = entry => {
-    for (const tag of entry.element.querySelectorAll('.fe-base-multi-value')) surface.tagResizeObserver.unobserve(tag);
+    if (entry.rowId) {
+      for (const tag of entry.element.querySelectorAll('.fe-base-multi-value')) surface.tagResizeObserver.unobserve(tag);
+    }
     entry.element.remove();
   };
-  const createRecord = record => {
-    const entry = renderRecord(surface, record.row, fields, primary);
+  const createRecord = item => {
+    const entry = renderRecord(surface, item.row, fields, primary);
+    entry.recordIndex = item.recordIndex;
+    entry.element.dataset.recordIndex = String(item.recordIndex);
     if (frozenOffsets.size) setFrozen(entry.element.cells);
+    updateRecordOutline(surface, entry, item);
     return entry;
   };
   const activeSummaries = Object.entries(view.summaries || {}).filter(([, type]) => type && type !== 'none');
@@ -367,129 +379,84 @@ function renderGrid(surface, host, allRows) {
     if (frozenOffsets.size) setFrozen(tr.cells);
     return tr;
   };
-  const rendered = new Map();
+
+  // Build unified virtual item list while keeping complete logical dataRows for selection & copy/paste
+  const items = [];
+  const dataRows = [];
+  const recordIndexById = new Map();
+  const groupKeys = [];
   const flat = !grouping.length && !allRows.some(row => parentIdFor(row, view));
-  const sections = flat ? [] : collectSections();
-  const rowPositions = new Map();
-  let totalRows = flat ? allRows.length : 0;
-  for (const section of sections) {
-    for (const { row } of section.records || []) {
-      if (!rowPositions.has(row.id)) rowPositions.set(row.id, totalRows);
-      totalRows++;
+  if (flat) {
+    for (let index = 0; index < allRows.length; index++) {
+      const row = allRows[index];
+      const item = { kind: 'record', key: 'r:' + row.id, estHeight: rowHeightPx, recordIndex: index, itemIndex: index, row, depth: 0, number: index + 1, childCount: 0 };
+      items.push(item);
+      dataRows.push(item);
+      if (!recordIndexById.has(row.id)) recordIndexById.set(row.id, index);
     }
-  }
-  let renderedRowNodes = [];
-  const reconcileSections = count => {
-    const visibleSections = [];
-    let remaining = count;
+  } else {
+    const sections = collectSections();
     for (const section of sections) {
-      if (remaining === 0 && count < totalRows) break;
-      if (section.group) { visibleSections.push(section); continue; }
-      const records = section.records.slice(0, remaining);
-      visibleSections.push({ ...section, records });
-      remaining -= records.length;
-    }
-    const newBodies = [];
-    let rebuilt = false;
-    for (const section of visibleSections) {
-      let entry = rendered.get(section.id);
-      if (!entry) {
-        entry = createSection(section);
-        rendered.set(section.id, entry);
-        newBodies.push(entry.body);
-      }
       if (section.group) {
-        const countText = section.total + ' 条';
-        if (entry.count.textContent !== countText) entry.count.textContent = countText;
+        groupKeys.push(section.key);
+        items.push({ kind: 'group', key: 'g:' + section.key, estHeight: GROUP_HEIGHT, section });
         continue;
       }
-      if (entry.renderedCount === section.records.length) continue;
-      if (entry.renderedCount < section.records.length) {
-        const addedNodes = [];
-        for (let index = entry.renderedCount; index < section.records.length; index++) {
-          const record = section.records[index];
-          const renderedRow = createRecord(record);
-          entry.rows.set(record.row.id, renderedRow);
-          updateRecordOutline(surface, renderedRow, record);
-          addedNodes.push(renderedRow.element);
-        }
-        entry.body.append(...addedNodes);
-        entry.rowNodes.push(...addedNodes);
-        entry.renderedCount = section.records.length;
-        renderedRowNodes = renderedRowNodes.concat(addedNodes);
-        if (hasSummaries) {
-          entry.summaryRow?.remove();
-          const fullSection = sections.find(item => item.id === section.id);
-          if (fullSection && entry.renderedCount === fullSection.records.length) {
-            entry.summaryRow = buildGroupSummaryRow(fullSection.records.map(r => r.row));
-            entry.body.append(entry.summaryRow);
-          }
-        }
-      } else {
-        rebuilt = true;
+      for (const record of section.records) {
+        const recordIndex = dataRows.length;
+        const itemIndex = items.length;
+        const item = { kind: 'record', key: 'r:' + record.row.id, estHeight: rowHeightPx, recordIndex, itemIndex, ...record };
+        items.push(item);
+        dataRows.push(item);
+        if (!recordIndexById.has(record.row.id)) recordIndexById.set(record.row.id, recordIndex);
+      }
+      if (hasSummaries && section.records.length) {
+        items.push({ kind: 'group-summary', key: 's:' + section.id, estHeight: GROUP_SUMMARY_HEIGHT, rows: section.records.map(r => r.row) });
       }
     }
-    if (newBodies.length) {
-      const footer = table.querySelector('tfoot');
-      if (footer) for (const body of newBodies) table.insertBefore(body, footer);
-      else table.append(...newBodies);
-    }
-    if (rebuilt) {
-      const ids = new Set(visibleSections.map(section => section.id));
-      for (const [id, entry] of rendered) {
-        if (ids.has(id)) continue;
-        if (entry.rows) for (const record of entry.rows.values()) forgetRow(record);
-        entry.body.remove();
-        rendered.delete(id);
-      }
-      const bodies = [], rowNodes = [];
-      for (const section of visibleSections) {
-        const entry = rendered.get(section.id);
-        bodies.push(entry.body);
-        if (section.group) continue;
-        const rowIds = new Set(section.records.map(record => record.row.id));
-        for (const [id, old] of entry.rows) {
-          if (rowIds.has(id)) continue;
-          forgetRow(old);
-          entry.rows.delete(id);
-        }
-        const nodes = [];
-        for (const record of section.records) {
-          let renderedRow = entry.rows.get(record.row.id);
-          if (!renderedRow) {
-            renderedRow = createRecord(record);
-            entry.rows.set(record.row.id, renderedRow);
-          }
-          updateRecordOutline(surface, renderedRow, record);
-          nodes.push(renderedRow.element);
-        }
-        placeNodes(entry.body, nodes);
-        entry.rowNodes = nodes;
-        entry.renderedCount = nodes.length;
-        rowNodes.push(...nodes);
-      }
-      placeNodes(table, bodies, head.parentElement.nextElementSibling);
-      renderedRowNodes = rowNodes;
-    }
-    return renderedRowNodes;
+  }
+
+  const itemCount = items.length;
+  const heights = new Float64Array(itemCount);
+  const offsets = new Float64Array(itemCount + 1);
+  for (let i = 0; i < itemCount; i++) heights[i] = items[i].estHeight;
+  const rebuildOffsets = (from = 0) => {
+    for (let i = from; i < itemCount; i++) offsets[i + 1] = offsets[i] + heights[i];
   };
-  const flatBody = flat ? table.createEl('tbody') : null;
-  let flatRows = [];
-  const showRows = count => {
-    if (!flatBody) return reconcileSections(count);
-    const added = allRows.slice(flatRows.length, count).map((row, index) => {
-      const record = { row, depth: 0, number: flatRows.length + index + 1, childCount: 0 };
-      const entry = createRecord(record);
-      updateRecordOutline(surface, entry, record);
-      return entry.element;
-    });
-    flatBody.append(...added);
-    flatRows = flatRows.concat(added);
-    return flatRows;
+  rebuildOffsets(0);
+  const indexAtOffset = y => {
+    if (!itemCount) return 0;
+    if (y <= 0) return 0;
+    if (y >= offsets[itemCount]) return itemCount - 1;
+    let lo = 0, hi = itemCount - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (offsets[mid + 1] <= y) lo = mid + 1;
+      else if (offsets[mid] > y) hi = mid - 1;
+      else return mid;
+    }
+    return Math.min(itemCount - 1, Math.max(0, lo));
   };
-  let count = Math.min(surface.visibleLimit, totalRows);
-  const grid = new GridInteraction(surface, table, fields, showRows(count));
-  surface.grid = grid;
+
+  const tbody = table.createEl('tbody');
+  const createSpacer = () => {
+    const tr = document.createElement('tr');
+    tr.className = 'fe-base-virtual-spacer';
+    tr.setAttribute('aria-hidden', 'true');
+    const td = tr.createEl('td', { attr: { colspan: fields.length + 1 } });
+    tr.hidden = true;
+    return { tr, td };
+  };
+  const topSpacer = createSpacer();
+  const bottomSpacer = createSpacer();
+  tbody.append(topSpacer.tr, bottomSpacer.tr);
+
+  const setSpacerHeight = (spacer, px) => {
+    const value = Math.max(0, Math.round(px));
+    spacer.tr.hidden = value <= 0;
+    spacer.td.style.height = value > 0 ? `${value}px` : '0px';
+  };
+
   const tfoot = table.createEl('tfoot');
   const summaryRow = tfoot.createEl('tr', { cls: 'fe-base-summary-row' });
   summaryRow.createEl('td', { cls: 'fe-base-row-gutter fe-base-summary-label', text: '汇总' });
@@ -510,66 +477,194 @@ function renderGrid(surface, host, allRows) {
   if (frozenOffsets.size) setFrozen(summaryRow.cells);
   const add = host.createEl('button', { cls: 'fe-base-add-row clickable-icon', attr: { type: 'button' } });
   setIcon(add, 'plus'); add.appendText('新记录'); add.addEventListener('click', () => surface.addRow());
-  let load, deferredLimit = 0, pendingScrollFrame = 0;
-  const loadObserver = new IntersectionObserver(entries => {
-    if (!entries.some(entry => entry.isIntersecting)) return;
-    if (pendingScrollFrame) return;
-    pendingScrollFrame = window.requestAnimationFrame(() => {
-      pendingScrollFrame = 0;
-      if (surface.grid !== grid || !table.isConnected || count >= totalRows) return;
-      grid.showMore(count + SCROLL_BATCH);
-      if (load && count < totalRows) {
-        loadObserver.unobserve(load);
-        loadObserver.observe(load);
+
+  const mounted = new Map();
+  const mountedByRowId = new Map();
+  let grid = null;
+  let windowStart = -1;
+  let windowEnd = -1;
+  let scrollFrame = 0;
+  let destroyed = false;
+
+  const mountItem = itemIndex => {
+    const item = items[itemIndex];
+    let entry;
+    if (item.kind === 'record') {
+      entry = createRecord(item);
+      mountedByRowId.set(item.row.id, entry);
+      grid?.applySelectionToEntry(entry);
+    } else if (item.kind === 'group') {
+      entry = createGroupRow(item.section);
+    } else {
+      entry = { element: buildGroupSummaryRow(item.rows) };
+    }
+    mounted.set(itemIndex, entry);
+    return entry;
+  };
+  const unmountItem = itemIndex => {
+    const entry = mounted.get(itemIndex);
+    if (!entry) return;
+    if (entry.rowId) {
+      if (grid?.paintedCurrentCell && entry.element.contains(grid.paintedCurrentCell)) {
+        grid.paintedCurrentCell = null;
       }
+      mountedByRowId.delete(entry.rowId);
+    }
+    forgetRow(entry);
+    mounted.delete(itemIndex);
+  };
+
+  const theadEl = head.parentElement;
+  const renderWindow = (force = false) => {
+    if (destroyed) return;
+    if (!itemCount) {
+      for (const idx of [...mounted.keys()]) unmountItem(idx);
+      setSpacerHeight(topSpacer, 0);
+      setSpacerHeight(bottomSpacer, 0);
+      windowStart = -1;
+      windowEnd = -1;
+      return;
+    }
+    const theadH = theadEl.offsetHeight || 36;
+    const viewportH = host.clientHeight || 800;
+    const scrollTop = Math.max(0, (host.scrollTop || 0) - theadH);
+    const firstVisible = indexAtOffset(scrollTop);
+    const lastVisible = indexAtOffset(scrollTop + viewportH);
+    const start = Math.max(0, firstVisible - OVERSCAN_ROWS);
+    const end = Math.min(itemCount - 1, lastVisible + OVERSCAN_ROWS);
+    if (!force && start === windowStart && end === windowEnd) return;
+
+    let editingItemIndex = -1;
+    if (surface.editingRowId) {
+      const recIdx = recordIndexById.get(surface.editingRowId);
+      if (recIdx !== undefined) editingItemIndex = dataRows[recIdx].itemIndex;
+    }
+
+    for (const idx of [...mounted.keys()]) {
+      if ((idx < start || idx > end) && idx !== editingItemIndex) unmountItem(idx);
+    }
+    const newlyMounted = [];
+    for (let idx = start; idx <= end; idx++) {
+      if (!mounted.has(idx)) {
+        mountItem(idx);
+        newlyMounted.push(idx);
+      }
+    }
+
+    const beforeNodes = [];
+    const windowNodes = [];
+    const afterNodes = [];
+    const orderedKeys = [...mounted.keys()].sort((a, b) => a - b);
+    for (const idx of orderedKeys) {
+      const node = mounted.get(idx).element;
+      if (idx < start) beforeNodes.push(node);
+      else if (idx > end) afterNodes.push(node);
+      else windowNodes.push(node);
+    }
+    placeNodes(tbody, [...beforeNodes, topSpacer.tr, ...windowNodes, bottomSpacer.tr, ...afterNodes]);
+
+    if (rowHeightMode !== 'low' && table.isConnected && host.clientHeight > 0 && newlyMounted.length) {
+      let minChanged = itemCount;
+      let aboveDelta = 0;
+      for (const idx of newlyMounted) {
+        if (items[idx].kind !== 'record') continue;
+        const measured = mounted.get(idx)?.element.offsetHeight || 0;
+        if (measured > 0 && Math.abs(measured - heights[idx]) > 1) {
+          const delta = measured - heights[idx];
+          heights[idx] = measured;
+          if (idx < firstVisible) aboveDelta += delta;
+          if (idx < minChanged) minChanged = idx;
+        }
+      }
+      if (minChanged < itemCount) {
+        rebuildOffsets(minChanged);
+        if (aboveDelta) host.scrollTop = Math.max(0, host.scrollTop + aboveDelta);
+      }
+    }
+
+    setSpacerHeight(topSpacer, offsets[start]);
+    setSpacerHeight(bottomSpacer, offsets[itemCount] - offsets[end + 1]);
+    windowStart = start;
+    windowEnd = end;
+  };
+
+  const ensureRecordMounted = (recordIndex, align = 'nearest') => {
+    const item = dataRows[recordIndex];
+    if (!item) return null;
+    const itemIndex = item.itemIndex;
+    const theadH = theadEl.offsetHeight || 36;
+    const tfootH = tfoot.offsetHeight || 32;
+    const viewportH = host.clientHeight || 800;
+    const usableH = Math.max(60, viewportH - theadH - tfootH);
+    const relTop = Math.max(0, (host.scrollTop || 0) - theadH);
+    const top = offsets[itemIndex];
+    const bottom = offsets[itemIndex + 1];
+    if (align === 'center') {
+      host.scrollTop = Math.max(0, top + (bottom - top) / 2 - usableH / 2);
+    } else if (top < relTop) {
+      host.scrollTop = Math.max(0, top);
+    } else if (bottom > relTop + usableH) {
+      host.scrollTop = Math.max(0, bottom - usableH);
+    }
+    renderWindow(true);
+    return mounted.get(itemIndex) || null;
+  };
+
+  const onScroll = () => {
+    if (scrollFrame || destroyed) return;
+    scrollFrame = window.requestAnimationFrame(() => {
+      scrollFrame = 0;
+      if (surface.grid !== grid || !table.isConnected) return;
+      renderWindow(false);
     });
-  }, { root: host, rootMargin: '0px 0px 800px 0px' });
-  surface.loadObserver = loadObserver;
-  const observeMore = () => {
-    if (count >= totalRows) {
-      if (pendingScrollFrame) { window.cancelAnimationFrame(pendingScrollFrame); pendingScrollFrame = 0; }
-      loadObserver.disconnect();
-      load?.remove();
-      load = null;
-      return;
-    }
-    if (!load) {
-      load = host.createEl('button', { cls: 'fe-base-load-more clickable-icon', attr: { type: 'button' } });
-      load.addEventListener('pointerdown', event => { if (document.activeElement === table) event.preventDefault(); });
-      load.addEventListener('click', event => { event.stopPropagation(); grid.showMore(surface.visibleLimit + 100); });
-      loadObserver.observe(load);
-    }
-    load.textContent = `加载更多（已显示 ${count}/${totalRows} 条）`;
   };
-  grid.showMore = limit => {
-    if (surface.grid !== grid || !table.isConnected) return;
-    if (surface.finishCellEdit) { deferredLimit = Math.max(deferredLimit, limit); return; }
-    if (surface.visibleRecords?.rows !== allRows) {
-      surface.visibleLimit = limit;
-      surface.renderBody();
-      return;
-    }
-    const next = Math.min(limit, totalRows);
-    if (next <= count) return;
-    surface.visibleLimit = next;
-    count = next;
-    grid.updateRows(showRows(count), true);
-    observeMore();
+  host.addEventListener('scroll', onScroll, { passive: true });
+  const resizeObserver = typeof ResizeObserver === 'function'
+    ? new ResizeObserver(() => { if (!destroyed && surface.grid === grid) renderWindow(true); })
+    : null;
+  resizeObserver?.observe(host);
+
+  const adapter = {
+    groupKeys,
+    rowCount: () => dataRows.length,
+    getRowData: index => dataRows[index]?.row || null,
+    getRecordIndexById: rowId => recordIndexById.get(rowId),
+    getMountedEntry: index => {
+      const item = dataRows[index];
+      return item ? mounted.get(item.itemIndex) || null : null;
+    },
+    getMountedEntries: () => mountedByRowId.values(),
+    ensureRecordMounted,
+    revealRow: id => {
+      const position = recordIndexById.get(id);
+      if (position === undefined) return null;
+      return ensureRecordMounted(position, 'center')?.element || null;
+    },
+    syncRowSelection: changedIds => {
+      const targets = changedIds
+        ? changedIds.map(id => mountedByRowId.get(id)).filter(Boolean)
+        : [...mountedByRowId.values()];
+      for (const entry of targets) {
+        const isSelected = surface.selected.has(entry.rowId);
+        const isActive = surface.activeRowId === entry.rowId;
+        entry.element.classList.toggle('is-selected', isSelected);
+        entry.element.classList.toggle('is-active', isActive);
+        entry.checkbox.checked = isSelected;
+      }
+    },
+    syncViewport: () => renderWindow(true),
+    destroy: () => {
+      destroyed = true;
+      if (scrollFrame) { window.cancelAnimationFrame(scrollFrame); scrollFrame = 0; }
+      host.removeEventListener('scroll', onScroll);
+      resizeObserver?.disconnect();
+    },
   };
-  grid.revealRow = (id, sourceIndex) => {
-    const position = flat ? sourceIndex : rowPositions.get(id);
-    if (position === undefined) return;
-    if (position >= count) grid.showMore(Math.ceil((position + 1) / 100) * 100);
-    return grid.rows.find(row => row.dataset.rowId === id);
-  };
-  table.addEventListener('focusout', () => queueMicrotask(() => {
-    if (deferredLimit && !surface.finishCellEdit) {
-      const limit = deferredLimit;
-      deferredLimit = 0;
-      grid.showMore(limit);
-    }
-  }));
-  if (count < totalRows) observeMore();
+
+  grid = new GridInteraction(surface, table, fields, adapter);
+  surface.grid = grid;
+  renderWindow(true);
+  if (grid.end && !grid.paintedCurrentCell) grid.paint();
   if (!allRows.length) host.createDiv({ cls: 'fe-base-empty', text: doc.rows.length ? '当前筛选条件下没有记录。' : '还没有记录，点击“新记录”开始。' });
 }
 module.exports = { renderGrid, iconButton };

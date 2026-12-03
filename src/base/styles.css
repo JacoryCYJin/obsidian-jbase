@@ -296,6 +296,8 @@
 .fe-base-grid .fe-base-group-toggle { justify-content: flex-start; text-align: left; }
 .fe-base-grid tbody tr.fe-base-group-row:hover td { background: transparent; }
 .fe-base-grid .fe-base-group-toggle:hover, .fe-base-grid .fe-base-group-row .fe-base-icon-button:hover { background: transparent; color: var(--text-normal); }
+.fe-base-view .fe-base-grid tbody tr.fe-base-virtual-spacer > td { height: auto; padding: 0; border: 0; background: transparent; line-height: 0; font-size: 0; pointer-events: none; }
+.fe-base-view .fe-base-grid tbody tr.fe-base-virtual-spacer:hover > td { background: transparent; }
 
 .fe-base-record-actions { display: flex; align-items: center; flex: 0 0 auto; gap: 2px; margin-left: auto; opacity: 0; }
 .fe-base-grid tbody tr:hover .fe-base-record-actions { opacity: 1; }

@@ -505,6 +505,7 @@ class JDocBaseView extends TextFileView {
       this.body.scrollTop = prevScroll.bodyTop;
       const nextWrap = this.body.querySelector('.fe-base-grid-wrap');
       if (nextWrap) { nextWrap.scrollLeft = prevScroll.left; nextWrap.scrollTop = prevScroll.top; }
+      this.grid?.syncViewport?.();
     }
     if (activeDrawer) this.contentEl.appendChild(activeDrawer);
   }
@@ -573,7 +574,8 @@ class JDocBaseView extends TextFileView {
     const wrapper = this.body.querySelector('.fe-base-grid-wrap');
     const scroll = { bodyLeft: this.body.scrollLeft, bodyTop: this.body.scrollTop, left: wrapper?.scrollLeft || 0, top: wrapper?.scrollTop || 0 };
     this.grid?.destroy(); this.grid = null;
-    this.tagResizeObserver.disconnect(); this.loadObserver?.disconnect(); this.body.empty();
+    this.editingRowId = null;
+    this.tagResizeObserver.disconnect(); this.body.empty();
     const view = this.view, rows = visibleRows(this.doc, view, this.primaryView);
     this.visibleRecords = { doc: this.doc, view, rows };
     if (this.resultCount) this.resultCount.textContent = `${rows.length} 条记录`;
@@ -585,6 +587,11 @@ class JDocBaseView extends TextFileView {
     this.body.scrollLeft = scroll.bodyLeft; this.body.scrollTop = scroll.bodyTop;
     const nextWrapper = this.body.querySelector('.fe-base-grid-wrap');
     if (nextWrapper) { nextWrapper.scrollLeft = scroll.left; nextWrapper.scrollTop = scroll.top; }
+    this.grid?.syncViewport?.();
+  }
+  syncRowSelection(changedIds = null) {
+    this.renderToolbar();
+    this.grid?.syncRowSelection?.(changedIds);
   }
   display(field, value) { return displayValue(field, value); }
   optionTag(field, id) {
@@ -687,6 +694,7 @@ class JDocBaseView extends TextFileView {
     const originalText = field.type === 'url' ? urlParts(original).url : String(original);
     input.value = initial ?? originalText;
     display.replaceWith(input); cell.classList.add('is-editing');
+    this.editingRowId = row.id;
     let finished = false;
     const finish = (cancel = false) => {
       if (finished) return true;
@@ -701,7 +709,7 @@ class JDocBaseView extends TextFileView {
         }
       }
       catch (error) { new Notice(error.message); input.focus(); return false; }
-      finished = true; this.finishCellEdit = null; cell.classList.remove('is-editing');
+      finished = true; this.finishCellEdit = null; this.editingRowId = null; cell.classList.remove('is-editing');
       if (field.type === 'date') closeDatePickers();
       input.replaceWith(display);
       if (!cancel && JSON.stringify(value) !== JSON.stringify(original)) this.mutate(() => { row.values[field.id] = value; });
@@ -980,7 +988,12 @@ class JDocBaseView extends TextFileView {
     });
   }
   activateRow(id) {
+    const previous = this.activeRowId;
     this.activeRowId = id;
+    if (this.grid?.syncRowSelection) {
+      this.grid.syncRowSelection([previous, id].filter(Boolean));
+      return;
+    }
     if (!this.body) return;
     for (const row of this.body.querySelectorAll('tr[data-row-id]')) row.classList.toggle('is-active', row.dataset.rowId === id);
   }
