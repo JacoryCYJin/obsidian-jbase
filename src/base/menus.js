@@ -199,7 +199,7 @@ function groupMenu(surface, key, event) {
   const prefix = JSON.parse(key), descendant = value => { const path = JSON.parse(value); return path.length > prefix.length && prefix.every((part, index) => path[index] === part); };
   openActionMenu(event, [
     { title: '展开该分组的子分组', icon: 'chevrons-down', onClick: () => { for (const value of surface.collapsed) if (descendant(value)) surface.collapsed.delete(value); surface.collapsed.delete(key); surface.renderAfterCollapse(); } },
-    { title: '收起该分组的子分组', icon: 'chevrons-up', onClick: () => { for (const row of surface.grid.table.querySelectorAll('[data-group-key]')) if (descendant(row.dataset.groupKey)) surface.collapsed.add(row.dataset.groupKey); surface.renderAfterCollapse(); } },
+    { title: '收起该分组的子分组', icon: 'chevrons-up', onClick: () => { for (const groupKey of surface.grid.groupKeys || []) if (descendant(groupKey)) surface.collapsed.add(groupKey); surface.renderAfterCollapse(); } },
     { title: '收起该分组', icon: 'chevron-up', onClick: () => { surface.collapsed.add(key); surface.renderAfterCollapse(); } },
   ], { label: '分组操作' });
 }
