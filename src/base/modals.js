@@ -1,6 +1,7 @@
 const { Modal, Setting, Notice } = require('obsidian');
 const { FIELD_TYPES, displayValue, optionById, urlParts, ratingRange, uid } = require('./model');
 const { isSystemTimeField } = require('./modified-time');
+const { openDatePicker, closeDatePickers } = require('./date-picker');
 
 class TextPrompt extends Modal {
   constructor(app, title, initial, onSave) { super(app); this.titleText = title; this.initial = initial; this.onSave = onSave; }
@@ -10,7 +11,7 @@ class TextPrompt extends Modal {
     const submit = () => { if (!value.trim()) return; this.close(); this.onSave(value.trim()); };
     new Setting(this.contentEl).addButton(button => button.setButtonText('确定').setCta().onClick(submit));
   }
-  onClose() { this.contentEl.empty(); }
+  onClose() { closeDatePickers(); this.contentEl.empty(); }
 }
 class ConfirmModal extends Modal {
   constructor(app, title, message, action) { super(app); this.titleText = title; this.message = message; this.action = action; }
@@ -19,7 +20,7 @@ class ConfirmModal extends Modal {
     new Setting(this.contentEl).addButton(button => button.setButtonText('取消').onClick(() => this.close()))
       .addButton(button => button.setButtonText('确认').setWarning().onClick(() => { this.close(); this.action(); }));
   }
-  onClose() { this.contentEl.empty(); }
+  onClose() { closeDatePickers(); this.contentEl.empty(); }
 }
 class FieldModal extends Modal {
   constructor(app, onSave, field = null) {
@@ -64,7 +65,11 @@ class FieldModal extends Modal {
         if (value.type === MODIFIED_TIME) {
           new Setting(details).setName('时间显示格式').addDropdown(dropdown => dropdown.addOption('', '仅日期').addOption('minutes', '时:分').addOption('seconds', '时:分:秒').setValue(value.timeFormat || '').onChange(format => { value.timeFormat = format; }));
         } else {
-          new Setting(details).setName('默认值').addText(text => { text.inputEl.type = 'date'; text.setValue(value.defaultValue || '').onChange(next => { value.defaultValue = next; }); });
+          new Setting(details).setName('默认值').addText(text => {
+            text.inputEl.placeholder = 'YYYY-MM-DD';
+            text.setValue(value.defaultValue || '').onChange(next => { value.defaultValue = next; });
+            text.inputEl.addEventListener('click', () => openDatePicker(text.inputEl, text.getValue(), { onSelect: iso => { text.setValue(iso); value.defaultValue = iso; } }));
+          });
         }
       } else if (value.type === 'text') {
         new Setting(details).setName('默认值').addTextArea(text => text.setValue(value.defaultValue || '').onChange(next => { value.defaultValue = next; }));
@@ -83,7 +88,7 @@ class FieldModal extends Modal {
         if (this.onSave(value) !== false) this.close();
       }));
   }
-  onClose() { this.contentEl.empty(); }
+  onClose() { closeDatePickers(); this.contentEl.empty(); }
 }
 class FieldGroupModal extends Modal {
   constructor(app, fields, group, onSave) { super(app); this.fields = fields; this.group = JSON.parse(JSON.stringify(group)); this.onSave = onSave; }
@@ -97,7 +102,7 @@ class FieldGroupModal extends Modal {
     new Setting(this.contentEl).addButton(button => button.setButtonText('取消').onClick(() => this.close()))
       .addButton(button => button.setButtonText('确定').setCta().onClick(() => { if (!group.name.trim() || !group.fields.length) { new Notice('请输入标题并选择字段。'); return; } this.onSave(group); this.close(); }));
   }
-  onClose() { this.contentEl.empty(); }
+  onClose() { closeDatePickers(); this.contentEl.empty(); }
 }
 class RecordModal extends Modal {
   constructor(app, fields, values, onSave) { super(app); this.fields = fields; this.values = { ...values }; this.onSave = onSave; }
@@ -146,7 +151,10 @@ class RecordModal extends Modal {
       } else {
         const isNum = ['number', 'currency', 'progress'].includes(field.type);
         setting.addText(text => {
-          if (field.type === 'date') text.inputEl.type = 'date';
+          if (field.type === 'date') {
+            text.inputEl.placeholder = 'YYYY-MM-DD';
+            text.inputEl.addEventListener('click', () => openDatePicker(text.inputEl, text.getValue(), { onSelect: iso => { text.setValue(iso); this.values[field.id] = iso; } }));
+          }
           if (isNum) { text.inputEl.type = 'number'; text.inputEl.step = 'any'; }
           text.setValue(String(this.values[field.id] ?? '')).onChange(value => { this.values[field.id] = isNum && value !== '' ? Number(value) : value; });
         });
@@ -154,6 +162,6 @@ class RecordModal extends Modal {
     }
     new Setting(this.contentEl).addButton(button => button.setButtonText('保存').setCta().onClick(() => { this.close(); this.onSave(this.values); }));
   }
-  onClose() { this.contentEl.empty(); }
+  onClose() { closeDatePickers(); this.contentEl.empty(); }
 }
 module.exports = { ConfirmModal, FieldGroupModal, TextPrompt, FieldModal, RecordModal };

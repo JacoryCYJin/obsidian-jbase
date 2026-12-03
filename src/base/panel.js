@@ -13,10 +13,46 @@ function iconButton(parent, label, icon, run) {
   return element;
 }
 function select(parent, label, value, options, change) {
-  const element = parent.createEl('select', { cls: 'fe-base-config-select', attr: { 'aria-label': label } });
-  for (const [id, text] of options) element.createEl('option', { value: String(id), text });
-  element.value = String(value ?? '');
-  element.addEventListener('change', () => change(element.value));
+  const entries = (options || []).map(([id, text]) => [String(id), String(text)]);
+  let current = String(value ?? '');
+  const findLabel = val => entries.find(([id]) => id === String(val))?.[1] ?? entries[0]?.[1] ?? '';
+  const element = parent.createEl('button', {
+    cls: 'fe-base-config-select fe-base-select-trigger',
+    attr: { type: 'button', 'aria-label': label, 'aria-haspopup': 'menu', 'aria-expanded': 'false' },
+  });
+  const textSpan = element.createSpan({ cls: 'fe-base-select-text', text: findLabel(current) });
+  Object.defineProperty(element, 'value', {
+    configurable: true,
+    get() { return current; },
+    set(next) {
+      current = String(next ?? '');
+      textSpan.textContent = findLabel(current);
+    },
+  });
+  element.addEventListener('click', event => {
+    event.preventDefault();
+    event.stopPropagation();
+    const existing = document.querySelector('.fe-base-action-menu.fe-base-select-menu');
+    if (existing && existing.feBaseAnchor === element) {
+      existing.feBaseClose?.();
+      return;
+    }
+    element.setAttribute('aria-expanded', 'true');
+    const { menu } = openActionMenu(element, entries.map(([id, text]) => ({
+      title: text,
+      checked: id === current,
+      onClick: () => {
+        current = id;
+        textSpan.textContent = text;
+        change(id);
+      },
+    })), {
+      label,
+      className: 'fe-base-select-menu',
+      onClose: () => { if (element.isConnected) element.setAttribute('aria-expanded', 'false'); },
+    });
+    menu.feBaseAnchor = element;
+  });
   return element;
 }
 function segmented(parent, label, value, options, change) {
@@ -115,7 +151,7 @@ function openPanel(surface, anchor, title, renderContent, wide = false, options 
     if (surface.closeConfigPanel === close) { surface.closeConfigPanel = null; surface.activeConfigPanel = null; }
   };
   const refresh = () => { if (!closed) { headerExtra?.empty(); content.empty(); renderContent(content, close, refresh, headerExtra); position(); } };
-  const dismiss = event => { if (!panel.contains(event.target) && !currentAnchor().contains(event.target) && !event.target.closest('.modal-container,.menu,.fe-base-action-menu,.fe-base-field-default-list')) close(); };
+  const dismiss = event => { if (!panel.contains(event.target) && !currentAnchor().contains(event.target) && !event.target.closest('.modal-container,.menu,.fe-base-action-menu,.fe-base-field-default-list,.fe-base-date-popover')) close(); };
   const keydown = event => { if (event.key === 'Escape') { event.stopPropagation(); close(); currentAnchor().isConnected && currentAnchor().focus(); } };
   surface.closeConfigPanel = close;
   surface.activeConfigPanel = { anchor, anchorIndex, title };
@@ -148,6 +184,7 @@ function openActionMenu(targetOrEvent, items, options = {}) {
     document.removeEventListener('keydown', keydown, true);
     document.removeEventListener('scroll', onScroll, true);
     window.removeEventListener('resize', close);
+    options.onClose?.();
   };
   const dismiss = event => {
     if (!menu.contains(event.target)) close();

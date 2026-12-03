@@ -2,6 +2,8 @@ const { Notice, setIcon } = require('obsidian');
 const { orderedFields, primaryField, createRow, TYPE_ICONS, urlParts, toggleMultiSelectValue } = require('./model');
 const { isSystemTimeField } = require('./modified-time');
 const { renderRatingStars } = require('./field-editor');
+const { select } = require('./panel');
+const { createDateInput, closeDatePickers } = require('./date-picker');
 
 function openAddRecordDrawer(surface) {
   surface.closeConfigPanel?.();
@@ -19,6 +21,7 @@ function openAddRecordDrawer(surface) {
   const drawer = surface.contentEl.createDiv({ cls: 'fe-base-record-drawer', attr: { role: 'dialog', 'aria-label': '添加记录' } });
   surface.recordDrawer = drawer;
   const close = () => {
+    closeDatePickers();
     document.querySelector('.fe-base-multiselect')?.remove();
     drawer.remove();
     if (surface.recordDrawer === drawer) surface.recordDrawer = null;
@@ -130,18 +133,21 @@ function openAddRecordDrawer(surface) {
         };
         paintRating();
       } else if (field.type === 'link') {
-        const sel = control.createEl('select', { cls: 'fe-base-drawer-input', attr: { 'aria-label': field.name } });
-        sel.createEl('option', { value: '', text: '请选择记录' });
-        for (const candidate of surface.doc.rows) {
-          const labelText = surface.display(primary, candidate.values[primary.id]) || candidate.id;
-          sel.createEl('option', { value: candidate.id, text: labelText });
-        }
-        sel.value = draft[field.id]?.[0] || '';
-        sel.addEventListener('change', () => { draft[field.id] = sel.value ? [sel.value] : []; });
+        const candidates = surface.doc.rows.map(candidate => [
+          candidate.id,
+          surface.display(primary, candidate.values[primary.id]) || candidate.id,
+        ]);
+        const sel = select(control, field.name, draft[field.id]?.[0] || '', [['', '请选择记录'], ...candidates], next => {
+          draft[field.id] = next ? [next] : [];
+        });
+        sel.classList.add('fe-base-drawer-input', 'fe-base-drawer-select-trigger');
       } else if (field.type === 'date') {
-        const input = control.createEl('input', { cls: 'fe-base-drawer-input', attr: { type: 'date', 'aria-label': field.name } });
-        input.value = draft[field.id] || '';
-        input.addEventListener('input', () => { draft[field.id] = input.value; });
+        createDateInput(control, {
+          value: draft[field.id] || '',
+          label: field.name,
+          inputClass: 'fe-base-drawer-input',
+          onChange: val => { draft[field.id] = val; },
+        });
       } else if (['number', 'currency', 'progress'].includes(field.type)) {
         const input = control.createEl('input', { cls: 'fe-base-drawer-input', attr: { type: 'number', step: 'any', placeholder: '请输入数值', 'aria-label': field.name } });
         input.value = draft[field.id] === '' || draft[field.id] == null ? '' : String(draft[field.id]);

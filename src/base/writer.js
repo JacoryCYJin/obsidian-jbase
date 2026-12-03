@@ -42,6 +42,7 @@ async function updateBaseDocument(app, path, tableName, change) {
   const { root, table } = locate(JSON.parse(source), tableName);
   await change(table, root);
   updateModifiedTimes(source, root);
+  locate(root, tableName);
   check();
   await app.vault.process(file, current => {
     check();

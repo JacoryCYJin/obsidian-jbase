@@ -11,11 +11,22 @@ const { parseCell } = require('./clipboard');
 const { openFieldPanel, openViewPanel, openKanbanCardConfigPanel } = require('./field-settings');
 const { renderRatingStars } = require('./field-editor');
 const { openActionMenu } = require('./panel');
+const { openDatePicker, closeDatePickers } = require('./date-picker');
 const { openAddRecordDrawer } = require('./record-drawer');
 const { dashboardMenu, tableMenu, fieldMenu, viewMenu, addRecordMenu, recordMenu, openCreateMenu, openSearchPanel, groupMenu } = require('./menus');
 const { MODIFIED_TIME, CREATED_TIME, isSystemTimeField, modifiedTimeValue, updateModifiedTimes } = require('./modified-time');
 
 const VIEW_TYPE = 'jbase';
+const MAX_UNDO_STEPS = 50;
+const MAX_UNDO_BYTES = 20 * 1024 * 1024;
+function pushHistory(stack, snapshot, maxSteps = MAX_UNDO_STEPS, maxBytes = MAX_UNDO_BYTES) {
+  stack.push(snapshot);
+  let total = stack.reduce((sum, item) => sum + item.length, 0);
+  while (stack.length > 1 && (stack.length > maxSteps || total > maxBytes)) {
+    total -= stack.shift().length;
+  }
+  return stack;
+}
 function resetMultiTags(button) {
   button.querySelector('.fe-base-overflow-count')?.remove();
   for (const tag of button.querySelectorAll('.fe-base-tag')) {
@@ -229,7 +240,7 @@ class JDocBaseView extends TextFileView {
     change();
     updateModifiedTimes(before, this.doc);
     if (this.getViewData() === before) return;
-    this.undoStack.push(before); this.redoStack = [];
+    pushHistory(this.undoStack, before); this.redoStack = [];
     this.visibleRecords = null;
     if (render) this.render();
     this.scheduleSave();
@@ -239,7 +250,7 @@ class JDocBaseView extends TextFileView {
     if (!from.length) return;
     this.closeConfigPanel?.(); this.viewDrafts.clear();
     const before = this.getViewData();
-    to.push(before); this.loadDocument(from.pop(), this.base?.activeTableId);
+    pushHistory(to, before); this.loadDocument(from.pop(), this.base?.activeTableId);
     updateModifiedTimes(before, this.base || this.doc);
     this.render(); this.scheduleSave(); this.grid?.table.focus(); this.grid?.activateScope();
   }
@@ -670,7 +681,7 @@ class JDocBaseView extends TextFileView {
     if (!display) return;
     const input = document.createElement(field.type === 'text' ? 'textarea' : 'input');
     input.className = 'fe-base-cell-input'; input.setAttribute('aria-label', field.name);
-    if (field.type === 'date') input.type = 'date';
+    if (field.type === 'date') { input.type = 'text'; input.placeholder = 'YYYY-MM-DD'; }
     if (['number', 'currency', 'progress'].includes(field.type)) { input.type = 'number'; input.step = 'any'; }
     const original = row.values[field.id] ?? '';
     const originalText = field.type === 'url' ? urlParts(original).url : String(original);
@@ -691,12 +702,18 @@ class JDocBaseView extends TextFileView {
       }
       catch (error) { new Notice(error.message); input.focus(); return false; }
       finished = true; this.finishCellEdit = null; cell.classList.remove('is-editing');
+      if (field.type === 'date') closeDatePickers();
       input.replaceWith(display);
       if (!cancel && JSON.stringify(value) !== JSON.stringify(original)) this.mutate(() => { row.values[field.id] = value; });
       else { this.grid?.table.focus({ preventScroll: true }); }
       return true;
     };
     this.finishCellEdit = () => finish();
+    if (field.type === 'date') {
+      openDatePicker(cell, input.value, {
+        onSelect: iso => { input.value = iso; finish(); },
+      });
+    }
     input.addEventListener('blur', () => finish());
     input.addEventListener('keydown', event => {
       if (event.isComposing) return;
@@ -951,7 +968,17 @@ class JDocBaseView extends TextFileView {
     this.mutate(() => { this.doc.rows.splice(this.doc.rows.indexOf(parent) + 1, 0, child); });
   }
   groupMenu(key, event) { groupMenu(this, key, event); }
-  duplicateRow(row) { this.mutate(() => { const copy = { id: uid('row'), parentId: row.parentId || null, values: JSON.parse(JSON.stringify(row.values)) }; this.doc.rows.splice(this.doc.rows.indexOf(row) + 1, 0, copy); }); }
+  duplicateRow(row) {
+    this.mutate(() => {
+      const now = new Date().toISOString();
+      const values = JSON.parse(JSON.stringify(row.values));
+      for (const field of this.doc.fields) {
+        if (field.type === CREATED_TIME) values[field.id] = now;
+      }
+      const copy = { id: uid('row'), parentId: row.parentId || null, values };
+      this.doc.rows.splice(this.doc.rows.indexOf(row) + 1, 0, copy);
+    });
+  }
   activateRow(id) {
     this.activeRowId = id;
     if (!this.body) return;
@@ -1030,4 +1057,4 @@ class JDocBaseView extends TextFileView {
     });
   }
 }
-module.exports = { JDocBaseView, VIEW_TYPE };
+module.exports = { JDocBaseView, VIEW_TYPE, pushHistory, MAX_UNDO_STEPS, MAX_UNDO_BYTES };
