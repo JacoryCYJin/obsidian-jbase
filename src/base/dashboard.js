@@ -1,8 +1,8 @@
 const { Modal, Setting, Notice, setIcon } = require('obsidian');
-const { fieldById, optionById, displayValue, uid } = require('./model');
+const { fieldById, optionById, displayValue, uid, THEME_PALETTE } = require('./model');
 const { dayString, isDateField } = require('./conditions');
 
-const PALETTE = ['#2b8cff', '#27c26c', '#9b6bff', '#38bdf8', '#f59e0b', '#f43f5e'];
+const PALETTE = THEME_PALETTE.map(c => c.deep);
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const COLS = 12;

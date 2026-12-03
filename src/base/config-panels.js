@@ -1,7 +1,9 @@
 const { setIcon } = require('obsidian');
-const { filtersForView, sortsForView, groupsForView, fieldById, isPrimaryView, globalFiltersForView, globalSortsForView, globalGroupsForView, globalColorRulesForView, effectiveColorRulesForView, inheritedRowHeightForView, effectiveRowHeightForView, optionById, kanbanGroupRule, primaryField, TYPE_ICONS } = require('./model');
+const { filtersForView, sortsForView, groupsForView, fieldById, isPrimaryView, globalFiltersForView, globalSortsForView, globalGroupsForView, globalColorRulesForView, effectiveColorRulesForView, inheritedRowHeightForView, effectiveRowHeightForView, optionById, kanbanGroupRule, primaryField, TYPE_ICONS, isHexColor, THEME_PALETTE } = require('./model');
 const { isDateField, operatorsFor, RELATIVE_DATES, FILL_COLORS, conditionReady } = require('./conditions');
 const { button, iconButton, select, segmented, input, reorder, openPanel } = require('./panel');
+const { renderColorPicker } = require('./color-picker');
+const { createDateInput } = require('./date-picker');
 
 function changed(surface, refresh) { surface.configurationChanged(); if (refresh) refresh(); }
 function fieldPicker(parent, label, value, fields, change) {
@@ -44,7 +46,7 @@ function conditionValue(parent, surface, rule, change) {
     const wrap = parent.createDiv({ cls: 'fe-base-col-val fe-base-date-val' });
     const relative = RELATIVE_DATES.some(([id]) => id === rule.value);
     select(wrap, '日期范围', relative ? rule.value : 'exact', [['exact', '具体日期'], ...RELATIVE_DATES], value => change(value === 'exact' ? '' : value, true));
-    if (!relative) input(wrap, '条件日期', rule.value, change, 'date');
+    if (!relative) createDateInput(wrap, { value: rule.value, label: '条件日期', inputClass: 'fe-base-config-input', onChange: val => change(val) });
     return;
   }
   const el = input(parent, '条件值', rule.value, change, field.type === 'number' ? 'number' : 'text');
@@ -279,27 +281,61 @@ function openColorPanel(surface, anchor) {
       const swatch = colors.createEl('summary', { attr: { 'aria-label': '设置填色颜色' } });
       swatch.style.backgroundColor = resolveFillColor(rule.color);
       const palette = colors.createDiv({ cls: 'fe-base-color-options' });
+      const repositionPalette = () => {
+        const triggerRect = swatch.getBoundingClientRect(), paletteRect = palette.getBoundingClientRect();
+        palette.style.left = `${Math.max(8, Math.min(triggerRect.left, window.innerWidth - paletteRect.width - 8))}px`;
+        palette.style.top = `${triggerRect.bottom + paletteRect.height + 6 > window.innerHeight ? Math.max(8, triggerRect.top - paletteRect.height - 6) : triggerRect.bottom + 6}px`;
+      };
       colors.addEventListener('toggle', () => {
         if (!colors.open) return;
         for (const other of content.querySelectorAll('.fe-base-color-picker[open]')) {
           if (other !== colors) other.open = false;
         }
-        const triggerRect = swatch.getBoundingClientRect(), paletteRect = palette.getBoundingClientRect();
-        palette.style.left = `${Math.max(8, Math.min(triggerRect.left, window.innerWidth - paletteRect.width - 8))}px`;
-        palette.style.top = `${triggerRect.bottom + paletteRect.height + 6 > window.innerHeight ? Math.max(8, triggerRect.top - paletteRect.height - 6) : triggerRect.bottom + 6}px`;
+        repositionPalette();
       });
       for (const [id, name, value] of FILL_COLORS) {
         const option = button(palette, name, () => { rule.color = id; swatch.style.backgroundColor = value; colors.open = false; changed(surface); });
         option.style.backgroundColor = value;
       }
-      input(palette, '自定义颜色', /^#[0-9a-f]{6}$/i.test(rule.color || '') ? rule.color : '#f9efc3', value => {
-        rule.color = value; swatch.style.backgroundColor = value; changed(surface);
-      }, 'color');
       const bold = palette.createEl('label'); bold.appendText('文字加粗');
       const toggle = bold.createEl('input', { attr: { type: 'checkbox' } }); toggle.checked = !!rule.bold;
       const field = fieldById(surface.doc, rule.field);
       toggle.disabled = !!field && ['singleSelect', 'multiSelect', 'checkbox', 'link'].includes(field.type);
       toggle.addEventListener('change', () => { rule.bold = toggle.checked; changed(surface); });
+      const customActive = isHexColor(rule.color);
+      const customToggle = palette.createEl('button', {
+        cls: `fe-base-field-color-custom ${customActive ? 'is-active' : ''}`,
+        attr: { type: 'button', 'aria-expanded': 'false' },
+      });
+      customToggle.createSpan({ cls: 'fe-base-field-color-wheel' });
+      customToggle.createSpan({ cls: 'fe-base-field-color-custom-label', text: '自定义颜色' });
+      const customArrow = customToggle.createSpan({ cls: 'fe-base-field-color-custom-arrow' });
+      setIcon(customArrow, 'chevron-down');
+      const customBody = palette.createDiv({ cls: 'fe-base-field-color-custom-body', attr: { hidden: '' } });
+      customToggle.addEventListener('click', () => {
+        const expanding = customBody.hasAttribute('hidden');
+        customBody.toggleAttribute('hidden', !expanding);
+        customToggle.setAttribute('aria-expanded', String(expanding));
+        if (expanding) {
+          customBody.replaceChildren();
+          renderColorPicker(customBody, customActive ? rule.color : '#f9efc3', {
+            label: '预览',
+            onInput: hex => {
+              rule.color = hex;
+              swatch.style.backgroundColor = hex;
+              customToggle.classList.add('is-active');
+              changed(surface);
+            },
+            onApply: hex => {
+              rule.color = hex;
+              swatch.style.backgroundColor = hex;
+              colors.open = false;
+              changed(surface);
+            },
+          });
+        }
+        repositionPalette();
+      });
       const targetEl = select(row, '填色范围', rule.target, [['cell', '单元格'], ['row', '整行'], ['column', '整列']], value => { rule.target = value; changed(surface, refresh); });
       targetEl.classList.add('fe-base-col-scope');
       if (rule.target === 'column') {
@@ -370,7 +406,7 @@ function openCalendarDateMenu(surface, anchor) {
     }
   }, false, { size: 'field', subtleTitle: true });
 }
-const GANTT_SWATCHES = ['#3370ff', '#6366f1', '#16a34a', '#0891b2', '#ca8a04', '#ea580c', '#dc2626', '#4b5563'];
+const GANTT_SWATCHES = THEME_PALETTE.map(c => c.deep);
 
 function openGanttSettingsPanel(surface, anchor) {
   const view = surface.beginViewEdit(true);

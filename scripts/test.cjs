@@ -41,6 +41,8 @@ Module._load = function (req, parent, isMain) {
       normalizePath: p => p,
       getLanguage: () => mockLang,
       setIcon: () => {},
+      TextFileView: class {},
+      Modal: class {},
     };
   }
   return origLoad.apply(this, arguments);
@@ -82,4 +84,74 @@ assert.strictEqual(fromEpochDay(toEpochDay("2026-12-02")), "2026-12-02");
 assert.strictEqual(countDurationDays(toEpochDay("2026-12-04"), toEpochDay("2026-12-07"), false), 4);
 assert.strictEqual(countDurationDays(toEpochDay("2026-12-04"), toEpochDay("2026-12-07"), true), 2);
 
-console.log("JBASE_ALL_TESTS_OK");
+const { updateBaseDocument } = require(path.join(rootDir, "src/base/writer.js"));
+const { JDocBaseView, pushHistory, MAX_UNDO_STEPS } = require(path.join(rootDir, "src/base/view.js"));
+
+// 4. Reliability regression checks
+(async () => {
+  // Pre-write validation in updateBaseDocument
+  const doc = createEmptyBase("测试库");
+  doc.tables[0].rows.push({ id: "row_1", parentId: null, values: { title: "A", status: "todo" } });
+  let disk = JSON.stringify(doc, null, 2) + "\n";
+  let writes = 0;
+  const mockApp = {
+    vault: {
+      getFileByPath: p => ({ path: p }),
+      read: async () => disk,
+      process: async (_, updater) => { writes++; disk = updater(disk); },
+    },
+    workspace: { iterateAllLeaves: () => {} },
+  };
+  await assert.rejects(
+    () => updateBaseDocument(mockApp, "test.j-base", doc.tables[0].id, table => {
+      table.rows.push({ id: "row_1", parentId: null, values: { title: "Duplicate", status: "todo" } });
+    }),
+    /ID 重复/
+  );
+  assert.strictEqual(writes, 0, "Invalid mutation must not write to disk");
+
+  // duplicateRow resets CREATED_TIME
+  const oldIso = "2000-01-01T00:00:00.000Z";
+  const fakeView = Object.create(JDocBaseView.prototype);
+  fakeView.doc = {
+    id: "t1",
+    name: "测试表",
+    fields: [
+      { id: "title", name: "标题", type: "text" },
+      { id: "created", name: "创建时间", type: "createdTime" },
+    ],
+    rows: [{ id: "r1", parentId: null, values: { title: "原记录", created: oldIso } }],
+    views: [{ id: "v1", name: "表格", type: "grid" }],
+    activeViewId: "v1",
+  };
+  fakeView.base = null;
+  fakeView.undoStack = [];
+  fakeView.redoStack = [];
+  fakeView.getViewData = () => JSON.stringify(fakeView.doc);
+  fakeView.scheduleSave = () => {};
+  fakeView.render = () => {};
+  fakeView.duplicateRow(fakeView.doc.rows[0]);
+  assert.strictEqual(fakeView.doc.rows.length, 2);
+  assert.strictEqual(fakeView.doc.rows[0].values.created, oldIso);
+  assert.strictEqual(fakeView.doc.rows[1].values.title, "原记录");
+  assert.notStrictEqual(fakeView.doc.rows[1].values.created, oldIso);
+  assert.ok(Number.isFinite(Date.parse(fakeView.doc.rows[1].values.created)));
+
+  // Undo history step and byte cap
+  const stepStack = [];
+  for (let i = 0; i < MAX_UNDO_STEPS + 10; i++) pushHistory(stepStack, `s${i}`);
+  assert.strictEqual(stepStack.length, MAX_UNDO_STEPS);
+  assert.strictEqual(stepStack[0], "s10");
+
+  const byteStack = [];
+  for (let i = 0; i < 5; i++) pushHistory(byteStack, "x".repeat(40), 50, 100);
+  assert.strictEqual(byteStack.length, 2);
+  const singleOversized = [];
+  pushHistory(singleOversized, "y".repeat(200), 50, 100);
+  assert.strictEqual(singleOversized.length, 1, "At least 1 snapshot should be kept");
+
+  console.log("JBASE_ALL_TESTS_OK");
+})().catch(error => {
+  console.error(error);
+  process.exit(1);
+});

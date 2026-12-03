@@ -3,10 +3,13 @@ const EMPTY_OPERATORS = new Set(['empty', 'notEmpty']);
 const COMPARISONS = [['is', '等于'], ['isNot', '不等于'], ['gt', '大于'], ['gte', '大于或等于'], ['lt', '小于'], ['lte', '小于或等于']];
 const RELATIVE_DATES = [['today', '今天'], ['yesterday', '昨天'], ['tomorrow', '明天'], ['thisWeek', '本周'], ['lastWeek', '上周'], ['thisMonth', '本月'], ['lastMonth', '上月'], ['last7Days', '过去 7 天'], ['next7Days', '未来 7 天']];
 const FILL_COLORS = [
-  ['red', '红色', '#fde4e3', '#532b2c'], ['orange', '橙色', '#fde8cd', '#513c25'],
-  ['yellow', '黄色', '#f9efc3', '#4c4526'], ['green', '绿色', '#e2f2df', '#2d4730'],
-  ['blue', '蓝色', '#e0edff', '#283e55'], ['purple', '紫色', '#ece4fc', '#403152'],
-  ['gray', '灰色', '#eceef0', '#3c3f43'],
+  ['blue', '克莱因蓝', '#D6DEF1', 'color-mix(in srgb, #002FA7 26%, #202124)'],
+  ['red', '朱砂红', '#F6E0DF', 'color-mix(in srgb, #C83E37 26%, #202124)'],
+  ['orange', '落日橙', '#F9E7DC', 'color-mix(in srgb, #D96B27 26%, #202124)'],
+  ['yellow', '赭石黄', '#F6EDD9', 'color-mix(in srgb, #C89214 26%, #202124)'],
+  ['green', '松石绿', '#D9E7E5', 'color-mix(in srgb, #146C5E 26%, #202124)'],
+  ['purple', '鸢尾紫', '#E5E0F6', 'color-mix(in srgb, #5B3CC4 26%, #202124)'],
+  ['gray', '石墨灰', '#E2E4E6', 'color-mix(in srgb, #4B5563 26%, #202124)'],
 ];
 function isDateField(field) { return field?.type === 'date' || isSystemTimeField(field); }
 function isNumericField(field) { return ['number', 'currency', 'progress', 'rating'].includes(field?.type); }

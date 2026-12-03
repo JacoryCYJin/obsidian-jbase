@@ -7,6 +7,7 @@ const {
 const { MODIFIED_TIME, CREATED_TIME } = require('./modified-time');
 const { openPanel, input, select, reorder, iconButton } = require('./panel');
 const { renderColorPicker } = require('./color-picker');
+const { createDateInput, closeDatePickers } = require('./date-picker');
 
 const COLOR_FAMILIES = [
   ['blue', '克莱因蓝'],
@@ -75,6 +76,7 @@ function openFieldEditor(surface, anchor, field, onSave) {
   let dialog;
   let closeDefaultList = null;
   const cleanupDefaultList = () => {
+    closeDatePickers();
     closeDefaultList?.();
     closeDefaultList = null;
     for (const stale of document.querySelectorAll('.fe-base-field-default-list')) stale.remove();
@@ -400,7 +402,7 @@ function openFieldEditor(surface, anchor, field, onSave) {
           refresh();
         });
         if (mode === 'fixed') {
-          input(defaults, '默认日期', value.defaultValue, next => { value.defaultValue = next; }, 'date');
+          createDateInput(defaults, { value: value.defaultValue, label: '默认日期', inputClass: 'fe-base-config-input', onChange: next => { value.defaultValue = next; } });
         }
       }
     } else if (value.type === 'text') {
