@@ -164,8 +164,49 @@ function placeNodes(parent, nodes, cursor = parent.firstElementChild) {
   }
 }
 
-function installColumnResize(surface, table, th, field) {
+function createColumnGuide(host, table, edge = 'right') {
+  const win = host.ownerDocument.defaultView;
+  const line = host.createDiv({ cls: 'fe-base-column-resize-guide', attr: { 'aria-hidden': 'true' } });
+  if (edge === 'left') line.classList.add('fe-base-column-drop-guide');
+  let active = null, dragging = false;
+  line.hidden = true;
+  const update = () => {
+    if (!active) { line.hidden = true; return; }
+    const bounds = host.getBoundingClientRect(), header = active.getBoundingClientRect(), grid = table.getBoundingClientRect();
+    // Rects use viewport coordinates; the overlay belongs to this scroll container.
+    const scaleX = host.offsetWidth ? bounds.width / host.offsetWidth : 1;
+    const scaleY = host.offsetHeight ? bounds.height / host.offsetHeight : 1;
+    if (!scaleX || !scaleY) { line.hidden = true; return; }
+    const left = bounds.left + host.clientLeft * scaleX;
+    const top = Math.max(bounds.top + host.clientTop * scaleY, header.top);
+    const right = left + host.clientWidth * scaleX;
+    const bottom = Math.min(bounds.top + (host.clientTop + host.clientHeight) * scaleY, grid.bottom);
+    const boundary = header[edge];
+    line.hidden = boundary < left || boundary > right || bottom <= top;
+    line.style.left = `${(boundary - bounds.left) / scaleX + host.scrollLeft - host.clientLeft - 1}px`;
+    line.style.top = `${(top - bounds.top) / scaleY + host.scrollTop - host.clientTop}px`;
+    line.style.height = `${Math.max(0, (bottom - top) / scaleY)}px`;
+  };
+  win.addEventListener('scroll', update, true);
+  win.addEventListener('resize', update);
+  const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null;
+  observer?.observe(host);
+  return {
+    show(th) { if (!dragging) active = th; update(); },
+    hide(th) { if (!dragging && (!th || active === th)) { active = null; update(); } },
+    start(th) { active = th; dragging = true; update(); },
+    update,
+    finish(th, handle) { dragging = false; active = handle.matches(':hover') ? th : null; update(); },
+    destroy() { win.removeEventListener('scroll', update, true); win.removeEventListener('resize', update); observer?.disconnect(); line.remove(); },
+  };
+}
+
+function installColumnResize(surface, table, th, field, guide) {
   const handle = th.createDiv({ cls: 'fe-base-column-resizer', attr: { role: 'separator', 'aria-label': `调整${field.name}列宽`, 'aria-orientation': 'vertical', tabindex: '0' } });
+  handle.addEventListener('pointerenter', () => guide.show(th));
+  handle.addEventListener('pointerleave', () => guide.hide(th));
+  handle.addEventListener('focus', () => guide.show(th));
+  handle.addEventListener('blur', () => guide.hide(th));
   handle.addEventListener('pointerdown', event => {
     if (event.button !== 0) return;
     event.preventDefault(); event.stopPropagation();
@@ -176,12 +217,15 @@ function installColumnResize(surface, table, th, field) {
       for (const cell of cells) { cell.style.width = `${value}px`; cell.style.minWidth = `${value}px`; }
       if (column) column.style.width = `${value}px`;
       table.style.width = `${[...table.querySelectorAll('colgroup col')].reduce((sum, col) => sum + (parseFloat(col.style.width) || 0), 0)}px`;
+      guide.update();
     };
     handle.setPointerCapture(event.pointerId); handle.classList.add('is-resizing');
+    guide.start(th);
     const move = event => { width = Math.max(72, Math.round(original + event.clientX - startX)); paint(width); };
     const finish = event => {
       handle.classList.remove('is-resizing'); handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', finish); handle.removeEventListener('pointercancel', cancel);
       if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
+      guide.finish(th, handle);
       if (width !== original) surface.mutateView(() => { surface.view.columnWidths = { ...surface.view.columnWidths, [field.id]: width }; });
     };
     const cancel = () => { width = original; paint(original); finish({ pointerId: event.pointerId }); };
@@ -199,6 +243,14 @@ function renderGrid(surface, host, allRows) {
   const rowHeightMode = effectiveRowHeightForView(doc, view, surface.primaryView);
   const rowHeightPx = ROW_HEIGHTS[rowHeightMode] || ROW_HEIGHTS.low;
   const table = wrapper.createEl('table', { cls: 'fe-base-grid' }); table.dataset.rowHeight = rowHeightMode;
+  const resizeGuide = createColumnGuide(host, table);
+  const dropGuide = createColumnGuide(host, table, 'left');
+  let draggingFieldId = null;
+  const clearColumnDrop = () => {
+    draggingFieldId = null;
+    dropGuide.hide();
+    for (const cell of table.querySelectorAll('.is-drag-over')) cell.classList.remove('is-drag-over');
+  };
   const caption = table.createEl('caption', { cls: 'fe-base-sr-only', text: doc.name }); caption.id = `fe-base-grid-caption-${doc.id}`;
   table.setAttribute('aria-labelledby', caption.id);
   const colgroup = table.createEl('colgroup');
@@ -219,16 +271,30 @@ function renderGrid(surface, host, allRows) {
     button.addEventListener('contextmenu', event => { event.preventDefault(); surface.fieldMenu(field, event); });
     button.draggable = field.id !== primaryField(doc).id;
     button.addEventListener('dragstart', event => {
+      clearColumnDrop();
+      draggingFieldId = field.id;
+      resizeGuide.hide();
       event.dataTransfer.setData('text/jdoc-base-field', field.id);
       event.dataTransfer.effectAllowed = 'move';
     });
-    button.addEventListener('dragend', () => { for (const cell of table.querySelectorAll('.is-drag-over')) cell.classList.remove('is-drag-over'); });
+    button.addEventListener('dragend', clearColumnDrop);
     th.addEventListener('dragover', event => {
-      if (field.id !== primaryField(doc).id && event.dataTransfer.types.includes('text/jdoc-base-field')) { event.preventDefault(); th.classList.add('is-drag-over'); }
+      if (field.id !== primaryField(doc).id && field.id !== draggingFieldId && event.dataTransfer.types.includes('text/jdoc-base-field')) {
+        event.preventDefault();
+        for (const cell of table.querySelectorAll('.is-drag-over')) if (cell !== th) cell.classList.remove('is-drag-over');
+        th.classList.add('is-drag-over');
+        dropGuide.show(th);
+      } else {
+        dropGuide.hide();
+      }
     });
-    th.addEventListener('dragleave', () => th.classList.remove('is-drag-over'));
-    th.addEventListener('drop', event => {
+    th.addEventListener('dragleave', event => {
+      if (event.relatedTarget && th.contains(event.relatedTarget)) return;
       th.classList.remove('is-drag-over');
+      dropGuide.hide(th);
+    });
+    th.addEventListener('drop', event => {
+      clearColumnDrop();
       const source = fieldById(doc, event.dataTransfer.getData('text/jdoc-base-field'));
       if (!source || source === field || source.id === primaryField(doc).id || field.id === primaryField(doc).id) return;
       event.preventDefault();
@@ -240,7 +306,7 @@ function renderGrid(surface, host, allRows) {
         surface.view.fieldOrder = order.map(item => item.id);
       });
     });
-    installColumnResize(surface, table, th, field);
+    installColumnResize(surface, table, th, field, resizeGuide);
   }
   if (doc.fieldGroups?.length) {
     const groups = table.querySelector('thead').insertRow(0); groups.className = 'fe-base-field-group-head';
@@ -658,6 +724,8 @@ function renderGrid(surface, host, allRows) {
       if (scrollFrame) { window.cancelAnimationFrame(scrollFrame); scrollFrame = 0; }
       host.removeEventListener('scroll', onScroll);
       resizeObserver?.disconnect();
+      resizeGuide.destroy();
+      dropGuide.destroy();
     },
   };
 
