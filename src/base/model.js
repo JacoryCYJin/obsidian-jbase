@@ -350,8 +350,13 @@ function displayValue(field, value) {
 }
 function compareValues(field, a, b, direction = 'asc', textOrder) {
   const av = a.values[field.id], bv = b.values[field.id];
+  const universalId = universalOptionIdFor(field);
+  const aUniversal = !!universalId && Array.isArray(av) && av.includes(universalId);
+  const bUniversal = !!universalId && Array.isArray(bv) && bv.includes(universalId);
   let result = 0;
-  if (isNumericField(field)) result = (Number(av) || 0) - (Number(bv) || 0);
+  // Universal placement belongs only to this field's explicit sorting rule.
+  if (aUniversal !== bUniversal) result = aUniversal ? -1 : 1;
+  else if (isNumericField(field)) result = (Number(av) || 0) - (Number(bv) || 0);
   else if (isDateField(field)) result = (Date.parse(av) || 0) - (Date.parse(bv) || 0);
   else if (field.type === 'singleSelect') result = (field.options.findIndex(option => option.id === av) + 1 || 999) - (field.options.findIndex(option => option.id === bv) + 1 || 999);
   else {
@@ -470,14 +475,6 @@ function orderedRows(data, view, primaryView = null) {
   else if (view.rowOrder) {
     const positions = new Map(view.rowOrder.map((id, index) => [id, index]));
     rows.sort((a, b) => (positions.get(a.id) ?? Infinity) - (positions.get(b.id) ?? Infinity));
-  }
-  const universalFields = (data.fields || []).filter(field => universalOptionIdFor(field));
-  if (universalFields.length) {
-    const isUniversalRow = row => universalFields.some(field => {
-      const val = row.values?.[field.id];
-      return Array.isArray(val) && val.includes(field.universalOptionId);
-    });
-    rows.sort((a, b) => Number(isUniversalRow(b)) - Number(isUniversalRow(a)));
   }
   return rows;
 }

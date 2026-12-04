@@ -5,6 +5,7 @@ const Module = require("node:module");
 const { JSDOM } = require("jsdom");
 
 const rootDir = path.resolve(__dirname, "..");
+require('./verify-sort-scope.cjs');
 
 function walkJs(dir) {
   const results = [];
@@ -259,6 +260,102 @@ const { JDocBaseView, pushHistory, MAX_UNDO_STEPS } = require(path.join(rootDir,
   };
   renderGrid(perfSurface, host, perfDoc.rows);
 
+  // Resize geometry must remain local even when the Obsidian pane is offset or scaled.
+  const resizeTable = host.querySelector('table');
+  const resizeHeader = host.querySelector('th[data-field-id="score"]');
+  const resizeHandle = resizeHeader.querySelector('.fe-base-column-resizer');
+  const resizeLine = host.querySelector('.fe-base-column-resize-guide');
+  for (const [key, value] of Object.entries({ clientWidth: 600, offsetWidth: 600, offsetHeight: 420 })) {
+    Object.defineProperty(host, key, { configurable: true, value });
+  }
+  let origin = 600, scale = 1, edge = 960;
+  host.getBoundingClientRect = () => ({ left: origin, top: 200, width: 600 * scale, height: 420 * scale });
+  resizeTable.getBoundingClientRect = () => ({ bottom: 5000 });
+  resizeHeader.getBoundingClientRect = () => ({ top: 200, right: edge });
+  resizeHandle.dispatchEvent(new dom.window.Event('pointerenter'));
+  assert.strictEqual(resizeLine.hidden, false);
+  assert.strictEqual(resizeLine.style.left, '359px', 'Pane offset must not be added twice');
+  assert.strictEqual(resizeLine.style.top, '0px');
+  assert.strictEqual(resizeLine.style.height, '420px');
+  origin = 1000; scale = 1.5; edge = 1540;
+  dom.window.dispatchEvent(new dom.window.Event('resize'));
+  assert.strictEqual(resizeLine.style.left, '359px', 'Pane movement and scale preserve local position');
+  assert.strictEqual(resizeLine.style.height, '420px', 'Scale must not enlarge the local guide height');
+  host.scrollTop = 80; host.scrollLeft = 40;
+  host.dispatchEvent(new dom.window.Event('scroll'));
+  assert.strictEqual(resizeLine.style.left, '399px');
+  assert.strictEqual(resizeLine.style.top, '80px', 'Vertical scrolling keeps the guide at the viewport top');
+  edge -= 90;
+  host.querySelector('.fe-base-grid-wrap').dispatchEvent(new dom.window.Event('scroll'));
+  assert.strictEqual(resizeLine.style.left, '339px', 'Inner horizontal scrolling follows the column');
+  edge = 2000;
+  host.dispatchEvent(new dom.window.Event('scroll'));
+  assert.strictEqual(resizeLine.hidden, true, 'Offscreen edges do not draw outside the table viewport');
+  origin = 600; scale = 1; host.scrollTop = 0; host.scrollLeft = 0;
+  const resizeColumn = host.querySelectorAll('colgroup col')[2];
+  resizeHeader.getBoundingClientRect = () => ({ top: 200, right: 840 + parseFloat(resizeColumn.style.width) });
+  resizeHandle.setPointerCapture = () => {};
+  resizeHandle.hasPointerCapture = () => false;
+  perfSurface.mutateView = fn => fn();
+  resizeHandle.dispatchEvent(new dom.window.MouseEvent('pointerdown', { button: 0, clientX: 960 }));
+  resizeHandle.dispatchEvent(new dom.window.Event('pointerleave'));
+  assert.strictEqual(resizeLine.hidden, false, 'Dragging keeps the guide visible outside the handle');
+  resizeHandle.dispatchEvent(new dom.window.MouseEvent('pointermove', { clientX: 1000 }));
+  assert.strictEqual(resizeLine.style.left, '399px');
+  resizeHandle.dispatchEvent(new dom.window.Event('pointercancel'));
+  assert.strictEqual(resizeColumn.style.width, '120px');
+  assert.strictEqual(perfSurface.view.columnWidths, undefined);
+  assert.strictEqual(resizeLine.hidden, true);
+  // Column reorder uses the target's left edge, retaining the existing insert-before rule.
+  const dropLine = host.querySelector('.fe-base-column-drop-guide');
+  const categoryHeader = host.querySelector('th[data-field-id="cat"]');
+  const primaryHeader = host.querySelector('th[data-field-id="title"]');
+  const scoreButton = resizeHeader.querySelector('.fe-base-field-button');
+  const categoryButton = categoryHeader.querySelector('.fe-base-field-button');
+  categoryHeader.getBoundingClientRect = () => ({ top: 200, left: origin + 480 * scale });
+  resizeHeader.getBoundingClientRect = () => ({ top: 200, left: origin + 240 * scale, right: origin + 360 * scale });
+  const dragData = new Map();
+  const transfer = { types: ['text/jdoc-base-field'], setData: (type, value) => dragData.set(type, value), getData: type => dragData.get(type) || '' };
+  const columnDrag = (target, type, relatedTarget = null) => {
+    const event = new dom.window.Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperties(event, { dataTransfer: { value: transfer }, relatedTarget: { value: relatedTarget } });
+    target.dispatchEvent(event);
+    return event;
+  };
+  columnDrag(scoreButton, 'dragstart');
+  columnDrag(categoryHeader, 'dragover');
+  assert.strictEqual(dropLine.hidden, false);
+  assert.strictEqual(dropLine.style.left, '479px', 'Insert guide follows target left edge inside offset pane');
+  assert.strictEqual(dropLine.style.height, '420px', 'Insert guide spans the visible table');
+  origin = 1000; scale = 1.5; host.scrollTop = 80; host.scrollLeft = 40;
+  host.dispatchEvent(new dom.window.Event('scroll'));
+  assert.strictEqual(dropLine.style.left, '519px', 'Insert guide follows scaled and scrolled panes');
+  assert.strictEqual(dropLine.style.top, '80px');
+  columnDrag(categoryHeader, 'dragleave', categoryButton);
+  assert.strictEqual(dropLine.hidden, false, 'Moving within a header must not hide the guide');
+  columnDrag(categoryHeader, 'dragleave');
+  assert.strictEqual(dropLine.hidden, true);
+  columnDrag(categoryHeader, 'dragover');
+  columnDrag(primaryHeader, 'dragover');
+  assert.strictEqual(dropLine.hidden, true, 'Locked primary column is not an insertion target');
+  columnDrag(categoryHeader, 'dragover');
+  columnDrag(scoreButton, 'dragend');
+  assert.strictEqual(dropLine.hidden, true, 'Cancel clears the insertion guide');
+  assert.strictEqual(host.querySelector('.is-drag-over'), null);
+  assert.strictEqual(perfSurface.view.fieldOrder, undefined, 'Cancel must not reorder columns');
+  columnDrag(categoryButton, 'dragstart');
+  columnDrag(resizeHeader, 'dragover');
+  assert.strictEqual(dropLine.style.left, '279px', 'Switching targets moves to the new left edge');
+  columnDrag(resizeHeader, 'drop');
+  assert.deepStrictEqual(perfSurface.view.fieldOrder, ['title', 'cat', 'score']);
+  assert.strictEqual(dropLine.hidden, true, 'Drop clears the insertion guide');
+  delete perfSurface.view.fieldOrder;
+  origin = 600; scale = 1; host.scrollTop = 0; host.scrollLeft = 0;
+  delete categoryHeader.getBoundingClientRect;
+  for (const key of ['clientWidth', 'offsetWidth', 'offsetHeight', 'getBoundingClientRect']) delete host[key];
+  delete resizeTable.getBoundingClientRect;
+  delete resizeHeader.getBoundingClientRect;
+
   // Virtual scrolling checks
   const initialRows = [...host.querySelectorAll("tr[data-row-id]")];
   assert.ok(initialRows.length > 0 && initialRows.length < 80, `Expected bounded virtual window, got ${initialRows.length}`);
@@ -346,6 +443,7 @@ const { JDocBaseView, pushHistory, MAX_UNDO_STEPS } = require(path.join(rootDir,
   grid.copy({ target: grid.table, preventDefault() {}, clipboardData: { setData: (type, val) => { if (type === "text/plain") copiedPlain = val; } } });
   assert.strictEqual(copiedPlain.split("\n").length, 600, "Cross-screen copy must include all 600 rows");
   grid.destroy();
+  assert.strictEqual(host.querySelector('.fe-base-column-resize-guide'), null);
   dom.window.close();
 
   console.log("JBASE_ALL_TESTS_OK");
