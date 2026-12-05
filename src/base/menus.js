@@ -25,11 +25,19 @@ function tableMenu(surface, table, event) {
     document.removeEventListener('pointerdown', dismiss, true); document.removeEventListener('keydown', keydown, true);
   };
   menu.feBaseClose = close;
-  for (const [label, icon, run] of [
+  for (const [label, icon, run, danger = false] of [
     ['重命名', 'pencil', () => surface.renameTable(table, anchor.closest('.fe-base-sidebar-item'))],
     ['复制数据表', 'copy', () => surface.duplicateTable(table)],
+    ['删除数据表', 'trash-2', () => surface.deleteTable(table), true],
   ]) {
+    if (danger) menu.createDiv({ cls: 'fe-base-table-menu-separator', attr: { role: 'separator' } });
     const item = menu.createEl('button', { cls: 'fe-base-table-menu-item clickable-icon', attr: { type: 'button', role: 'menuitem' } });
+    if (danger) {
+      item.classList.add('is-danger');
+      item.disabled = !surface.base || surface.base.tables.length <= 1;
+      item.setAttribute('aria-disabled', String(item.disabled));
+      if (item.disabled) item.title = '至少保留一个数据表';
+    }
     setIcon(item, icon); item.appendText(label); item.addEventListener('click', () => { close(); run(); });
   }
   const rect = anchor.getBoundingClientRect(), box = menu.getBoundingClientRect();

@@ -15,6 +15,9 @@ const { openDatePicker, closeDatePickers } = require('./date-picker');
 const { openAddRecordDrawer } = require('./record-drawer');
 const { dashboardMenu, tableMenu, fieldMenu, viewMenu, addRecordMenu, recordMenu, openCreateMenu, openSearchPanel, groupMenu } = require('./menus');
 const { MODIFIED_TIME, CREATED_TIME, isSystemTimeField, modifiedTimeValue, updateModifiedTimes } = require('./modified-time');
+const { attachmentValues } = require('./attachment-values');
+const { renderAttachmentControl } = require('./attachments');
+const { openPanel } = require('./panel');
 
 const VIEW_TYPE = 'jbase';
 const MAX_UNDO_STEPS = 50;
@@ -308,6 +311,34 @@ class JDocBaseView extends TextFileView {
       this.base.activeTableId = copy.id; this.doc = copy; this.resetTableState();
     });
   }
+  deleteTable(table) {
+    if (!this.base || this.base.tables.length <= 1) { new Notice('至少保留一个数据表。'); return; }
+    const target = this.base.tables.find(item => item.id === table.id);
+    if (!target) return;
+    const baseId = this.base.id, sourceFile = this.file;
+    new ConfirmModal(this.app, '删除数据表', `确定删除数据表「${target.name}」吗？该表的字段、记录和视图将一并删除。删除后可通过“撤销”恢复。`, () => {
+      // Recheck after confirmation: the table or container may have changed meanwhile.
+      if (this.file !== sourceFile || this.base?.id !== baseId) return;
+      if (!this.base || this.base.tables.length <= 1) { new Notice('至少保留一个数据表。'); return; }
+      const index = this.base.tables.findIndex(item => item.id === target.id);
+      if (index < 0) return;
+      const current = this.base.tables[index];
+      if (this.doc.id === current.id) this.resetTableState();
+      this.mutate(() => {
+        this.base.tables.splice(index, 1);
+        if (this.base.activeTableId === current.id || this.doc.id === current.id) {
+          const next = this.base.tables[Math.min(index, this.base.tables.length - 1)];
+          this.base.activeTableId = next.id;
+          this.doc = next;
+        }
+        for (const view of current.views) {
+          const key = this.viewKey(view, current);
+          this.viewDrafts.delete(key);
+          this.viewManualSave.delete(key);
+        }
+      });
+    }).open();
+  }
   renameTable(table, item) {
     const label = item.querySelector('.fe-base-table-name');
     if (!label) return;
@@ -600,6 +631,30 @@ class JDocBaseView extends TextFileView {
   }
   cellEditor(row, field) {
     const value = row.values[field.id];
+    if (field.type === 'attachment') {
+      const host = document.createElement('div');
+      const options = this.attachmentOptions(row, field);
+      let compactControl;
+      const inlineOptions = { ...options, setValues: values => {
+        if (!options.alive()) throw new Error('记录或附件字段已变化，请重新打开。');
+        this.mutate(() => { row.values[field.id] = attachmentValues(values); }, false);
+        compactControl?.refresh();
+        host.querySelector('.fe-base-attachment-manage')?.setAttribute('aria-expanded', String(this.activeConfigPanel?.anchor === host));
+      } };
+      const manage = () => {
+        const result = openPanel(this, host, field.name, content => renderAttachmentControl(content, inlineOptions), false, {
+          className: 'fe-base-attachment-panel', hideTitle: true,
+          save: () => { void this.save().catch(error => new Notice(error.message)); },
+          onClose: () => {
+            host.querySelector('.fe-base-attachment-manage')?.setAttribute('aria-expanded', 'false');
+            queueMicrotask(() => { if (options.alive() && !this.activeConfigPanel) this.render(); });
+          },
+        });
+        host.querySelector('.fe-base-attachment-manage')?.setAttribute('aria-expanded', String(!!result.panel));
+      };
+      compactControl = renderAttachmentControl(host, { ...inlineOptions, compact: true, onManage: manage });
+      return host;
+    }
     if (field.type === 'link') {
       const button = document.createElement('button'); button.className = 'fe-base-single-value clickable-icon'; button.type = 'button';
       const ids = row.values[field.id] || [];
@@ -679,6 +734,26 @@ class JDocBaseView extends TextFileView {
     display.textContent = this.display(field, value); display.title = display.textContent;
     if (!isSystemTimeField(field)) display.addEventListener('dblclick', () => this.startCellEdit(display.closest('td')));
     return display;
+  }
+  attachmentOptions(row, field) {
+    const table = this.doc, file = this.file;
+    const alive = () => this.doc === table && this.file === file && table.rows.includes(row)
+      && table.fields.some(item => item.id === field.id && item.type === 'attachment');
+    return { app: this.app, baseId: this.base?.id || table.id, alive,
+      getValues: () => row.values[field.id],
+      setValues: values => {
+        if (!alive()) throw new Error('记录或附件字段已变化，请重新打开。');
+        const next = attachmentValues(values);
+        this.mutate(() => { row.values[field.id] = next; });
+      },
+    };
+  }
+  async addAttachmentFiles(row, field, files) {
+    const options = this.attachmentOptions(row, field);
+    const { importAttachments, discardImports } = require('./attachments');
+    const imported = await importAttachments(this.app, options.baseId, files);
+    if (!options.alive()) { await discardImports(this.app, imported); return; }
+    options.setValues([...attachmentValues(options.getValues()), ...imported]);
   }
   startCellEdit(cell, initial) {
     this.finishCellEdit?.();
@@ -793,7 +868,11 @@ class JDocBaseView extends TextFileView {
     try {
       for (const row of this.doc.rows) {
         const old = previous ? row.values[id] : undefined;
-        let next = old ?? (field.type === 'multiSelect' || field.type === 'link' ? [] : field.type === 'checkbox' ? false : '');
+        let next = old ?? (['multiSelect', 'link', 'attachment'].includes(field.type) ? [] : field.type === 'checkbox' ? false : '');
+        if (previous?.type === 'attachment' && field.type !== 'attachment' && attachmentValues(old).length) {
+          throw new Error('附件字段仍有文件关联，请保留字段或先移除关联。');
+        }
+        if (field.type === 'attachment') next = attachmentValues(old);
         if (field.type === MODIFIED_TIME) {
           next = modifiedTimeValue(old);
         } else if (field.type === CREATED_TIME) {
@@ -1009,7 +1088,16 @@ class JDocBaseView extends TextFileView {
       if (removing.has(this.activeRowId)) this.activeRowId = null;
     });
   }
-  openRecord(row) { const fields = this.doc.fields.map(field => field.type === 'link' ? { ...field, recordOptions: this.doc.rows.filter(item => item.id !== row.id).map(item => ({ id: item.id, name: this.display(primaryField(this.doc), item.values[primaryField(this.doc).id]) })) } : field); new RecordModal(this.app, fields, row.values, values => this.mutate(() => { row.values = values; })).open(); }
+  openRecord(row) {
+    const table = this.doc, file = this.file;
+    const fields = table.fields.map(field => field.type === 'link' ? { ...field, recordOptions: table.rows.filter(item => item.id !== row.id).map(item => ({ id: item.id, name: this.display(primaryField(table), item.values[primaryField(table).id]) })) } : field);
+    const alive = () => this.doc === table && this.file === file && table.rows.includes(row);
+    const modal = new RecordModal(this.app, fields, row.values, values => {
+      if (!alive()) { new Notice('记录已变化，请重新打开。'); return; }
+      this.mutate(() => { row.values = values; });
+    }, { baseId: this.base?.id || table.id, alive });
+    modal.open(); return modal;
+  }
   moveRowToGroup(row, field, group) {
     if (isSystemTimeField(field)) return;
     this.mutate(() => { row.values[field.id] = field.type === 'multiSelect' ? (group.id ? [group.id] : []) : group.id; });

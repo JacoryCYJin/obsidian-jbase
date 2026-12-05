@@ -17,6 +17,8 @@ function openAddRecordDrawer(surface) {
   const primary = primaryField(surface.doc);
   let draft = createRow(surface.doc.fields).values;
   let keepOpen = false;
+  let attachmentControls = [];
+  const table = surface.doc, baseId = surface.base?.id || table.id;
 
   const drawer = surface.contentEl.createDiv({ cls: 'fe-base-record-drawer', attr: { role: 'dialog', 'aria-label': '添加记录' } });
   surface.recordDrawer = drawer;
@@ -87,6 +89,7 @@ function openAddRecordDrawer(surface) {
   };
 
   const renderFields = () => {
+    attachmentControls = [];
     list.replaceChildren();
     syncTitle();
     let firstInput = null;
@@ -97,7 +100,13 @@ function openAddRecordDrawer(surface) {
       label.createSpan({ text: field.name });
       const control = rowEl.createDiv({ cls: 'fe-base-drawer-control' });
 
-      if (isSystemTimeField(field)) {
+      if (field.type === 'attachment') {
+        const { renderAttachmentControl } = require('./attachments');
+        attachmentControls.push(renderAttachmentControl(control, {
+          app: surface.app, baseId, alive: () => drawer.isConnected && surface.doc === table,
+          getValues: () => draft[field.id], setValues: values => { draft[field.id] = values; },
+        }));
+      } else if (isSystemTimeField(field)) {
         control.createSpan({ cls: 'fe-base-drawer-readonly', text: '提交后自动生成' });
       } else if (field.type === 'singleSelect' || field.type === 'multiSelect') {
         const isMulti = field.type === 'multiSelect';
@@ -177,6 +186,7 @@ function openAddRecordDrawer(surface) {
   contCheck.addEventListener('change', () => { keepOpen = contCheck.checked; });
 
   submitBtn.addEventListener('click', () => {
+    if (attachmentControls.some(control => control.busy)) { new Notice('请等待附件保存完成。'); return; }
     const payload = JSON.parse(JSON.stringify(draft));
     if (surface.visibleLimit >= surface.doc.rows.length) surface.visibleLimit = surface.doc.rows.length + 1;
     surface.mutate(() => { surface.doc.rows.push(createRow(surface.doc.fields, payload)); });

@@ -1,5 +1,29 @@
 const { isHexColor, isDarkHexColor } = require('./model');
 
+// Compact presets keep names in tooltips and accessible labels.
+function renderColorSwatches(parent, choices, { value, onSelect } = {}) {
+  const grid = parent.createDiv({ cls: 'fe-base-color-swatch-grid' });
+  const buttons = new Map();
+  const setSelected = selected => {
+    for (const [id, button] of buttons) {
+      const active = id === selected;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+  };
+  for (const [id, name, background] of choices) {
+    const button = grid.createEl('button', {
+      cls: 'fe-base-color-swatch',
+      attr: { type: 'button', 'aria-label': name, title: name },
+    });
+    button.style.background = background;
+    buttons.set(id, button);
+    button.addEventListener('click', () => { setSelected(id); onSelect?.(id); });
+  }
+  setSelected(value);
+  return { element: grid, setSelected };
+}
+
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
@@ -137,4 +161,4 @@ function renderColorPicker(parent, initialHex, { label = '选项预览', onInput
   hexInput.value = startHex.toUpperCase();
 }
 
-module.exports = { renderColorPicker, hexToHsv, hsvToHex };
+module.exports = { renderColorPicker, renderColorSwatches, hexToHsv, hsvToHex };

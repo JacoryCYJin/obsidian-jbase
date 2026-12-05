@@ -57,7 +57,9 @@ function matchesCondition(row, data, condition, now = new Date()) {
   const field = data.fields.find(field => field.id === condition.field);
   if (!field) return false;
   const value = row.values[field.id], expected = condition.value, op = condition.operator || 'contains';
-  const rawUrl = field.type === 'url' && value && typeof value === 'object' ? (value.text || value.url || '') : value;
+  const rawUrl = field.type === 'attachment'
+    ? (Array.isArray(value) ? value.map(item => item.name).join('、') : '')
+    : field.type === 'url' && value && typeof value === 'object' ? (value.text || value.url || '') : value;
   const empty = rawUrl == null || rawUrl === '' || Array.isArray(rawUrl) && !rawUrl.length;
   if (op === 'empty') return empty;
   if (op === 'notEmpty') return !empty;
