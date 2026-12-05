@@ -104,13 +104,17 @@ function renderRecord(surface, row, fields, primary) {
     if (!checkbox.checked && surface.activeRowId === row.id) surface.activeRowId = null;
     surface.syncRowSelection([row.id]);
   });
-  let title;
+  let title, outlineArea;
   const cells = [];
   for (const field of fields) {
     const td = tr.createEl('td'); td.dataset.fieldId = field.id; td.dataset.rowId = row.id; td.setAttribute('role', 'gridcell'); td.style.width = `${columnWidth(view, field)}px`; td.style.minWidth = td.style.width; td.classList.toggle('fe-base-checkbox-column', field.type === 'checkbox');
     if (isSystemTimeField(field)) td.setAttribute('aria-readonly', 'true');
     paintCell(td, cellFill(row, field, doc, view, extraColorRules));
     if (field === primary) {
+      td.classList.add('fe-base-title-cell');
+      outlineArea = td.createDiv({ cls: 'fe-base-record-outline' });
+      outlineArea.addEventListener('pointerdown', event => event.stopPropagation());
+      outlineArea.addEventListener('click', event => event.stopPropagation());
       title = td.createDiv({ cls: 'fe-base-record-title' });
       title.appendChild(surface.cellEditor(row, field));
       const recordActions = title.createSpan({ cls: 'fe-base-record-actions' });
@@ -118,13 +122,18 @@ function renderRecord(surface, row, fields, primary) {
     } else td.appendChild(surface.cellEditor(row, field));
     cells.push(td);
   }
-  return { element: tr, number, title, checkbox, cells, rowId: row.id };
+  return { element: tr, number, title, outlineArea, checkbox, cells, rowId: row.id };
 }
 
 function updateRecordOutline(surface, entry, record) {
   const { row, depth, number, childCount } = record;
   if (!entry.outline || entry.outline.number !== number) entry.number.textContent = number == null ? '' : String(number);
-  if (!entry.outline || entry.outline.depth !== depth) entry.title.style.paddingLeft = `${depth * 22}px`;
+  entry.title.parentElement.style.setProperty('--fe-base-outline-width', `${(depth + 1) * 24}px`);
+  entry.outlineArea.style.setProperty('--fe-base-toggle-left', `${depth * 24 + 3}px`);
+  entry.element.classList.toggle('has-inset-separator', record.separatorInset > 0);
+  entry.title.parentElement.style.setProperty('--fe-base-separator-inset', `${record.separatorInset || 0}px`);
+  entry.title.classList.toggle('has-child-records', childCount > 0);
+  entry.outlineArea.classList.toggle('is-child-record', depth > 0);
   const kind = childCount ? 'parent' : depth ? 'child' : 'root';
   if (entry.outline?.kind !== kind) {
     entry.marker?.remove();
@@ -133,28 +142,45 @@ function updateRecordOutline(surface, entry, record) {
     entry.childCount = null;
     if (kind === 'parent') {
       const key = surface.rowCollapseKey(row.id);
-      const collapsed = surface.collapsedRows.has(key);
       const toggle = document.createElement('button');
-      toggle.type = 'button'; toggle.className = 'fe-base-record-toggle clickable-icon';
-      toggle.setAttribute('aria-label', collapsed ? '展开子项目' : '收起子项目');
-      setIcon(toggle, collapsed ? 'chevron-right' : 'chevron-down');
+      toggle.type = 'button'; toggle.className = 'fe-base-record-toggle';
       toggle.addEventListener('click', () => {
-        collapsed ? surface.collapsedRows.delete(key) : surface.collapsedRows.add(key);
+        surface.collapsedRows.has(key) ? surface.collapsedRows.delete(key) : surface.collapsedRows.add(key);
         surface.renderAfterCollapse();
       });
       entry.marker = toggle;
       entry.childCount = document.createElement('span');
       entry.childCount.className = 'fe-base-child-count';
-      entry.title.prepend(entry.marker, entry.childCount);
-    } else if (kind === 'child') {
-      entry.marker = document.createElement('span');
-      entry.marker.className = 'fe-base-record-branch';
-      setIcon(entry.marker, 'corner-down-right');
-      entry.title.prepend(entry.marker);
+      appendCachedIcon(entry.childCount, 'git-fork');
+      entry.childCountValue = document.createElement('span');
+      entry.childCount.appendChild(entry.childCountValue);
+      entry.title.querySelector('.fe-base-record-actions').appendChild(entry.childCount);
+      entry.outlineArea.appendChild(entry.marker);
     }
   }
-  if (entry.childCount && entry.outline?.childCount !== childCount) entry.childCount.textContent = String(childCount);
-  entry.outline = { depth, number, kind, childCount };
+  const collapsed = surface.collapsedRows.has(surface.rowCollapseKey(row.id));
+  if (entry.marker && (entry.outline?.kind !== kind || entry.outline?.collapsed !== collapsed)) {
+    entry.marker.setAttribute('aria-label', collapsed ? '展开子项目' : '收起子项目');
+    entry.marker.setAttribute('aria-expanded', String(!collapsed));
+    setIcon(entry.marker, collapsed ? 'chevron-right' : 'chevron-down');
+  }
+  if (entry.childCount && entry.outline?.childCount !== childCount) {
+    entry.childCountValue.textContent = String(childCount);
+    entry.childCount.setAttribute('aria-label', `${childCount} 个子项目`);
+  }
+  const guideLevels = [...(record.guideLevels || [])];
+  if (childCount && !collapsed) guideLevels.push(depth);
+  const guideKey = `${guideLevels.join(',')}:${record.endsGuide}`;
+  if (!entry.outline || entry.outline.guideKey !== guideKey) {
+    for (const guide of entry.outlineArea.querySelectorAll('.fe-base-tree-guide')) guide.remove();
+    for (const level of guideLevels) {
+      const guide = entry.outlineArea.createSpan({ cls: 'fe-base-tree-guide', attr: { 'aria-hidden': 'true' } });
+      guide.style.left = `${level * 24 + 12}px`;
+      if (level === depth) guide.classList.add('starts-at-toggle');
+      if (level === depth - 1 && record.endsGuide) guide.classList.add('ends-at-node');
+    }
+  }
+  entry.outline = { depth, number, kind, childCount, collapsed, guideKey };
 }
 
 function placeNodes(parent, nodes, cursor = parent.firstElementChild) {
@@ -482,6 +508,28 @@ function renderGrid(surface, host, allRows) {
   }
 
   const itemCount = items.length;
+  let nextAtDepth = [];
+  for (let index = itemCount - 1; index >= 0; index--) {
+    const item = items[index];
+    if (item.kind !== 'record') { nextAtDepth = []; continue; }
+    item.hasFollowingSibling = !!nextAtDepth[item.depth];
+    nextAtDepth[item.depth] = item;
+    nextAtDepth.length = item.depth + 1;
+  }
+  let ancestors = [];
+  for (let index = 0; index < itemCount; index++) {
+    const item = items[index], next = items[index + 1];
+    if (item.kind !== 'record') { ancestors = []; continue; }
+    item.separatorInset = next?.kind === 'record'
+      ? Math.min(item.depth + 1, next.depth) * 24 : 0;
+    item.guideLevels = [];
+    for (let level = 0; level < item.depth; level++) {
+      if (level === item.depth - 1 || ancestors[level + 1]?.hasFollowingSibling) item.guideLevels.push(level);
+    }
+    item.endsGuide = item.depth > 0 && !item.hasFollowingSibling;
+    ancestors[item.depth] = item;
+    ancestors.length = item.depth + 1;
+  }
   const heights = new Float64Array(itemCount);
   const offsets = new Float64Array(itemCount + 1);
   for (let i = 0; i < itemCount; i++) heights[i] = items[i].estHeight;
