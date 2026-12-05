@@ -1,26 +1,17 @@
 const { Notice, setIcon } = require('obsidian');
 const {
-  FIELD_TYPES, FIELD_TYPE_GROUPS, TYPE_ICONS, CURRENCIES, RATING_ICONS, PROGRESS_COLORS, DATE_FORMATS,
+  FIELD_TYPES, FIELD_TYPE_GROUPS, TYPE_ICONS, CURRENCIES, RATING_ICONS, PROGRESS_COLORS, DATE_FORMATS, THEME_PALETTE,
   currencySymbol, ratingRange, urlParts, uid, isHexColor, isDarkHexColor, applyOptionTagStyle,
   universalOptionIdFor, isUniversalOption, toggleMultiSelectValue,
 } = require('./model');
 const { MODIFIED_TIME, CREATED_TIME } = require('./modified-time');
 const { openPanel, input, select, reorder, iconButton } = require('./panel');
-const { renderColorPicker } = require('./color-picker');
+const { renderColorPicker, renderColorSwatches } = require('./color-picker');
 const { createDateInput, closeDatePickers } = require('./date-picker');
 
-const COLOR_FAMILIES = [
-  ['blue', '克莱因蓝'],
-  ['red', '朱砂红'],
-  ['orange', '落日橙'],
-  ['yellow', '赭石黄'],
-  ['green', '松石绿'],
-  ['purple', '鸢尾紫'],
-  ['gray', '石墨灰'],
-];
 const COLOR_SHADES = [['deep', '深色'], ['base', '淡色']];
 const COLORS = COLOR_SHADES.flatMap(([shade, shadeName]) =>
-  COLOR_FAMILIES.map(([family, familyName]) => [shade === 'base' ? family : `${family}-${shade}`, `${familyName} · ${shadeName}`])
+  THEME_PALETTE.map(color => [shade === 'base' ? color.id : `${color.id}-${shade}`, `${color.name} · ${shadeName}`, shade === 'base' ? color.light : color.deep])
 );
 
 function section(parent, label) {
@@ -224,11 +215,10 @@ function openFieldEditor(surface, anchor, field, onSave) {
           if (!open) return;
           repositionPalette();
         });
-        for (const [id, name] of COLORS) {
-          const choice = colors.createEl('button', { cls: `fe-base-field-color-choice ${id === option.color ? 'is-active' : ''}`, attr: { type: 'button', 'aria-label': name, title: name, 'aria-pressed': String(id === option.color) } });
-          colorDot(choice, id);
-          choice.addEventListener('click', () => { option.color = id; refresh(); });
-        }
+        const presetChoices = renderColorSwatches(colors, COLORS, {
+          value: option.color,
+          onSelect: id => { option.color = id; refresh(); },
+        });
         const customActive = isHexColor(option.color);
         const customToggle = colors.createEl('button', {
           cls: `fe-base-field-color-custom ${customActive ? 'is-active' : ''}`,
@@ -253,7 +243,7 @@ function openFieldEditor(surface, anchor, field, onSave) {
                 dot.style.backgroundColor = hex;
                 color.classList.toggle('is-light-color', !isDarkHexColor(hex));
                 customToggle.classList.add('is-active');
-                for (const el of colors.querySelectorAll('.fe-base-field-color-choice.is-active')) el.classList.remove('is-active');
+                presetChoices.setSelected(null);
               },
               onApply: hex => {
                 option.color = hex;
@@ -405,6 +395,8 @@ function openFieldEditor(surface, anchor, field, onSave) {
           createDateInput(defaults, { value: value.defaultValue, label: '默认日期', inputClass: 'fe-base-config-input', onChange: next => { value.defaultValue = next; } });
         }
       }
+    } else if (value.type === 'attachment') {
+      section(content, '附件').createDiv({ cls: 'fe-base-field-help', text: '支持添加多个文件。移除附件只取消关联，不会删除文件。' });
     } else if (value.type === 'text') {
       const defaults = section(content, '默认值');
       const text = defaults.createEl('textarea', { cls: 'fe-base-field-default-text', attr: { 'aria-label': '默认值', placeholder: '请输入默认值', rows: '3' } });
@@ -448,15 +440,10 @@ function openFieldEditor(surface, anchor, field, onSave) {
       select(precSec, '小数位数', String(value.precision ?? 0), [['0', '整数'], ['1', '1 位'], ['2', '2 位']], next => { value.precision = Number(next); });
 
       const colorSec = section(content, '进度条颜色');
-      const swatches = colorSec.createDiv({ cls: 'fe-base-progress-swatches' });
-      for (const [id, name, bg] of PROGRESS_COLORS) {
-        const swatch = swatches.createEl('button', {
-          cls: `fe-base-progress-swatch ${(value.progressColor || 'blue') === id ? 'is-active' : ''}`,
-          attr: { type: 'button', 'aria-label': name, title: name },
-        });
-        swatch.style.background = bg;
-        swatch.addEventListener('click', () => { value.progressColor = id; refresh(); });
-      }
+      renderColorSwatches(colorSec, PROGRESS_COLORS, {
+        value: value.progressColor || 'blue',
+        onSelect: id => { value.progressColor = id; refresh(); },
+      });
 
       const customSec = content.createDiv({ cls: 'fe-base-field-toggle-row' });
       customSec.createSpan({ text: '自定义进度条值' });

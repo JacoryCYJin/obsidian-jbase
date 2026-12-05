@@ -2,7 +2,7 @@ const { setIcon } = require('obsidian');
 const { filtersForView, sortsForView, groupsForView, fieldById, isPrimaryView, globalFiltersForView, globalSortsForView, globalGroupsForView, globalColorRulesForView, effectiveColorRulesForView, inheritedRowHeightForView, effectiveRowHeightForView, optionById, kanbanGroupRule, primaryField, TYPE_ICONS, isHexColor, THEME_PALETTE } = require('./model');
 const { isDateField, operatorsFor, RELATIVE_DATES, FILL_COLORS, conditionReady } = require('./conditions');
 const { button, iconButton, select, segmented, input, reorder, openPanel } = require('./panel');
-const { renderColorPicker } = require('./color-picker');
+const { renderColorPicker, renderColorSwatches } = require('./color-picker');
 const { createDateInput } = require('./date-picker');
 
 function changed(surface, refresh) { surface.configurationChanged(); if (refresh) refresh(); }
@@ -293,10 +293,10 @@ function openColorPanel(surface, anchor) {
         }
         repositionPalette();
       });
-      for (const [id, name, value] of FILL_COLORS) {
-        const option = button(palette, name, () => { rule.color = id; swatch.style.backgroundColor = value; colors.open = false; changed(surface); });
-        option.style.backgroundColor = value;
-      }
+      const presetChoices = renderColorSwatches(palette, FILL_COLORS, {
+        value: rule.color,
+        onSelect: id => { rule.color = id; swatch.style.backgroundColor = resolveFillColor(id); colors.open = false; changed(surface); },
+      });
       const bold = palette.createEl('label'); bold.appendText('文字加粗');
       const toggle = bold.createEl('input', { attr: { type: 'checkbox' } }); toggle.checked = !!rule.bold;
       const field = fieldById(surface.doc, rule.field);
@@ -323,6 +323,7 @@ function openColorPanel(surface, anchor) {
             onInput: hex => {
               rule.color = hex;
               swatch.style.backgroundColor = hex;
+              presetChoices.setSelected(null);
               customToggle.classList.add('is-active');
               changed(surface);
             },
@@ -462,21 +463,14 @@ function openGanttSettingsPanel(surface, anchor) {
     });
 
     if (colorMode === 'custom') {
-      const swatchRow = content.createDiv({ cls: 'fe-base-gantt-swatches' });
-      for (const hex of GANTT_SWATCHES) {
-        const active = customColor.toLowerCase() === hex.toLowerCase();
-        const swatch = swatchRow.createEl('button', {
-          cls: `fe-base-gantt-swatch clickable-icon${active ? ' is-active' : ''}`,
-          attr: { type: 'button', 'aria-label': `选择颜色 ${hex}`, 'aria-pressed': String(active) },
-        });
-        swatch.style.backgroundColor = hex;
-        if (active) setIcon(swatch, 'check');
-        swatch.addEventListener('click', () => {
+      renderColorSwatches(content, THEME_PALETTE.map(color => [color.deep.toLowerCase(), color.name, color.deep]), {
+        value: customColor.toLowerCase(),
+        onSelect: hex => {
           view.ganttColorMode = 'custom';
-          view.ganttCustomColor = hex;
+          view.ganttCustomColor = THEME_PALETTE.find(color => color.deep.toLowerCase() === hex).deep;
           changed(surface, refresh);
-        });
-      }
+        },
+      });
     } else if (colorMode === 'field') {
       addSettingRow('颜色字段', row => {
         select(

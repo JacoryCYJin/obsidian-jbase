@@ -153,6 +153,102 @@ const { JDocBaseView, pushHistory, MAX_UNDO_STEPS } = require(path.join(rootDir,
   pushHistory(singleOversized, "y".repeat(200), 50, 100);
   assert.strictEqual(singleOversized.length, 1, "At least 1 snapshot should be kept");
 
+  // Delete-table confirmation, complete undo/redo, neighbouring selection and last-table protection.
+  const { ConfirmModal } = require(path.join(rootDir, 'src/base/modals.js'));
+  const { createRow, normalizeBaseDocument } = require(path.join(rootDir, 'src/base/model.js'));
+  const savedModalOpen = ConfirmModal.prototype.open;
+  let confirmation = null;
+  ConfirmModal.prototype.open = function () { confirmation = this; };
+  const makeDeleteView = () => {
+    const view = Object.create(JDocBaseView.prototype);
+    const base = createEmptyBase('删除测试库');
+    base.tables.push(createEmptyBase().tables[0], createEmptyBase().tables[0]);
+    base.tables.forEach((table, index) => {
+      table.name = `表 ${index}`;
+      table.rows.push(createRow(table.fields, { [table.fields[0].id]: `记录 ${index}` }));
+    });
+    base.activeTableId = base.tables[1].id;
+    base.dashboards = [{ id: 'dashboard', name: '保留仪表盘', charts: [{ id: 'chart', tableId: base.tables[1].id, type: 'bar' }] }];
+    normalizeBaseDocument(base);
+    Object.assign(view, {
+      base, doc: base.tables[1], app: {}, selected: new Set(['old-row']),
+      undoStack: [], redoStack: [], viewDrafts: new Map(), viewManualSave: new Set(),
+      activeRowId: 'old-row', activeCell: { row: 0, column: 0 },
+      render() {}, scheduleSave() {},
+    });
+    return view;
+  };
+  try {
+    const deleting = makeDeleteView();
+    const original = structuredClone(deleting.base);
+    const target = deleting.doc;
+    const draftKey = deleting.viewKey(target.views[0], target);
+    const keptKey = deleting.viewKey(deleting.base.tables[0].views[0], deleting.base.tables[0]);
+    deleting.viewDrafts.set(draftKey, {}); deleting.viewManualSave.add(draftKey);
+    deleting.viewDrafts.set(keptKey, {});
+    deleting.deleteTable(target);
+    assert.deepStrictEqual(deleting.base, original, 'Opening confirmation must not delete anything');
+    assert.ok(confirmation.message.includes('字段、记录和视图'));
+    assert.strictEqual(deleting.undoStack.length, 0);
+    confirmation.action();
+    assert.deepStrictEqual(deleting.base.tables.map(t => t.id), [original.tables[0].id, original.tables[2].id]);
+    assert.strictEqual(deleting.doc.id, original.tables[2].id, 'Deleting the active middle table selects its next neighbour');
+    assert.strictEqual(deleting.base.activeTableId, deleting.doc.id);
+    assert.strictEqual(deleting.selected.size, 0);
+    assert.strictEqual(deleting.activeRowId, null);
+    assert.strictEqual(deleting.viewDrafts.has(draftKey), false);
+    assert.strictEqual(deleting.viewManualSave.has(draftKey), false);
+    assert.strictEqual(deleting.viewDrafts.has(keptKey), true);
+    assert.deepStrictEqual(deleting.base.dashboards, original.dashboards, 'Chart configurations and source references must remain intact');
+    assert.strictEqual(deleting.undoStack.length, 1);
+    confirmation.action();
+    assert.strictEqual(deleting.base.tables.length, 2, 'Repeated confirmation must not delete a neighbouring table');
+    assert.strictEqual(deleting.undoStack.length, 1);
+    normalizeBaseDocument(structuredClone(deleting.base));
+    deleting.restoreHistory();
+    assert.deepStrictEqual(deleting.base.tables, original.tables, 'Undo restores complete fields, records, views and ordering');
+    assert.deepStrictEqual(deleting.base.dashboards, original.dashboards);
+    deleting.restoreHistory(true);
+    assert.strictEqual(deleting.base.tables.some(t => t.id === target.id), false, 'Redo deletes the same table again');
+    const last = deleting.doc;
+    deleting.deleteTable(last); confirmation.action();
+    assert.strictEqual(deleting.doc.id, original.tables[0].id, 'Deleting the last active table selects its previous neighbour');
+    const sole = deleting.getViewData();
+    confirmation = null;
+    deleting.deleteTable(deleting.doc);
+    assert.strictEqual(confirmation, null, 'The final table must not offer destructive confirmation');
+    assert.strictEqual(deleting.getViewData(), sole);
+
+    const inactive = makeDeleteView();
+    const currentId = inactive.doc.id;
+    inactive.base.activeDashboardId = 'dashboard';
+    inactive.deleteTable(inactive.base.tables[0]); confirmation.action();
+    assert.strictEqual(inactive.doc.id, currentId, 'Deleting another table must not switch the current table');
+    assert.strictEqual(inactive.base.activeDashboardId, 'dashboard', 'An active dashboard must stay open');
+    assert.strictEqual(inactive.selected.has('old-row'), true);
+    inactive.deleteTable(inactive.doc); confirmation.action();
+    assert.strictEqual(inactive.base.activeDashboardId, 'dashboard', 'Deleting a dashboard source retains the dashboard');
+    assert.strictEqual(inactive.base.dashboards[0].charts.length, 1);
+
+    const changed = makeDeleteView();
+    changed.deleteTable(changed.doc);
+    changed.base.tables = [changed.doc];
+    const single = changed.getViewData();
+    confirmation.action();
+    assert.strictEqual(changed.getViewData(), single, 'Confirmation must recheck the last-table guard');
+    const navigated = makeDeleteView();
+    navigated.deleteTable(navigated.doc);
+    const pending = confirmation;
+    navigated.base.id = 'another-base';
+    const another = navigated.getViewData();
+    pending.action();
+    assert.strictEqual(navigated.getViewData(), another, 'A stale confirmation cannot delete from another container');
+    console.log('PASS table deletion confirmation, selection, full undo/redo, chart preservation and last-table protection');
+  } finally {
+    if (savedModalOpen) ConfirmModal.prototype.open = savedModalOpen;
+    else delete ConfirmModal.prototype.open;
+  }
+
   // 5. Grid performance optimization tests (partial refresh, incremental drag, virtual scroll)
   const dom = new JSDOM("<!doctype html><html><body></body></html>", { pretendToBeVisual: true });
   global.window = dom.window;
@@ -192,7 +288,74 @@ const { JDocBaseView, pushHistory, MAX_UNDO_STEPS } = require(path.join(rootDir,
     if (!proto.scrollIntoView) proto.scrollIntoView = () => {};
   };
   installDomHelpers(dom.window.HTMLElement.prototype);
+  // Compact presets retain stored IDs, tooltip names and selection state.
+  {
+    const { renderColorSwatches } = require(path.join(rootDir, 'src/base/color-picker.js'));
+    const { THEME_PALETTE, PROGRESS_COLORS } = require(path.join(rootDir, 'src/base/model.js'));
+    const { FILL_COLORS } = require(path.join(rootDir, 'src/base/conditions.js'));
+    const optionColors = ['deep', 'base'].flatMap(shade => THEME_PALETTE.map(color => [
+      shade === 'base' ? color.id : `${color.id}-deep`,
+      `${color.name} · ${shade === 'base' ? '淡色' : '深色'}`,
+      shade === 'base' ? color.light : color.deep,
+    ]));
+    const ganttColors = THEME_PALETTE.map(color => [color.deep.toLowerCase(), color.name, color.deep]);
+    for (const choices of [optionColors, PROGRESS_COLORS, FILL_COLORS, ganttColors]) {
+      const host = document.body.createDiv();
+      const selected = [];
+      const picker = renderColorSwatches(host, choices, { value: choices[0][0], onSelect: id => selected.push(id) });
+      const buttons = [...host.querySelectorAll('button')];
+      assert.strictEqual(buttons.length, choices.length, 'Keep every existing preset');
+      assert.ok(buttons.every(button => button.textContent === ''), 'Presets must render as plain swatches without visible names');
+      assert.deepStrictEqual(buttons.map(button => button.title), choices.map(choice => choice[1]));
+      assert.deepStrictEqual(buttons.map(button => button.getAttribute('aria-label')), choices.map(choice => choice[1]));
+      assert.deepStrictEqual(selected, [], 'Opening a palette must not write a color');
+      const last = buttons.length - 1;
+      buttons[last].click();
+      assert.deepStrictEqual(selected, [choices[last][0]], 'Choosing a swatch must retain its stored color ID');
+      assert.strictEqual(buttons[0].getAttribute('aria-pressed'), 'false');
+      assert.strictEqual(buttons[last].getAttribute('aria-pressed'), 'true');
+      picker.setSelected(null);
+      assert.strictEqual(host.querySelectorAll('[aria-pressed="true"]').length, 0, 'Custom color clears preset selection');
+      host.remove();
+    }
+    console.log('PASS compact color swatches, tooltip/accessibility names, stored IDs, selection and custom-color reset');
+  }
   global.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+
+  const { tableMenu } = require(path.join(rootDir, 'src/base/menus.js'));
+  const menuView = makeDeleteView();
+  const menuAnchor = document.body.createEl('button');
+  confirmation = null;
+  ConfirmModal.prototype.open = function () { confirmation = this; };
+  try {
+    const beforeMenu = menuView.getViewData();
+    tableMenu(menuView, menuView.doc, { currentTarget: menuAnchor });
+    const menuItems = [...document.querySelectorAll('.fe-base-table-menu-item')];
+    assert.deepStrictEqual(menuItems.map(item => item.textContent), ['重命名', '复制数据表', '删除数据表']);
+    assert.strictEqual(menuItems[2].disabled, false);
+    assert.strictEqual(menuItems[2].classList.contains('is-danger'), true);
+    menuItems[2].click();
+    assert.strictEqual(document.querySelector('.fe-base-table-menu'), null);
+    assert.ok(confirmation, 'Delete entry must open confirmation instead of immediately deleting');
+    assert.strictEqual(menuView.getViewData(), beforeMenu);
+    menuView.base.tables = [menuView.doc];
+    tableMenu(menuView, menuView.doc, { currentTarget: menuAnchor });
+    const lastDelete = [...document.querySelectorAll('.fe-base-table-menu-item')].at(-1);
+    assert.strictEqual(lastDelete.disabled, true);
+    assert.strictEqual(lastDelete.title, '至少保留一个数据表');
+    confirmation = null;
+    lastDelete.click();
+    assert.strictEqual(confirmation, null);
+    document.querySelector('.fe-base-table-menu').feBaseClose();
+    menuView.base = null;
+    tableMenu(menuView, menuView.doc, { currentTarget: menuAnchor });
+    assert.strictEqual([...document.querySelectorAll('.fe-base-table-menu-item')].at(-1).disabled, true, 'Legacy single-table documents must also protect their final table');
+    document.querySelector('.fe-base-table-menu').feBaseClose();
+  } finally {
+    menuAnchor.remove();
+    if (savedModalOpen) ConfirmModal.prototype.open = savedModalOpen;
+    else delete ConfirmModal.prototype.open;
+  }
 
   const { renderGrid } = require(path.join(rootDir, "src/base/grid.js"));
 

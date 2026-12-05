@@ -379,7 +379,7 @@ function renderGrid(surface, host, allRows) {
     return sections;
   };
   const createGroupRow = section => {
-    const { group, key, level, collapsed, inherited, field, total } = section;
+    const { group, key, level, collapsed, field, total } = section;
     const groupRow = document.createElement('tr');
     groupRow.className = 'fe-base-group-row';
     groupRow.dataset.groupKey = key;
@@ -392,7 +392,6 @@ function renderGrid(surface, host, allRows) {
     else toggle.createSpan({ text: group.label });
     toggle.createSpan({ cls: 'fe-base-group-count', text: `${total} 条` });
     toggle.addEventListener('click', () => { collapsed ? surface.collapsed.delete(key) : surface.collapsed.add(key); surface.renderAfterCollapse(); });
-    if (!isSystemTimeField(field)) iconButton(header, '在此分组添加记录', 'plus', () => surface.addRow({ values: inherited }));
     const menu = header.createEl('button', { cls: 'fe-base-icon-button clickable-icon', attr: { type: 'button', 'aria-label': '分组更多操作' } });
     menu.addEventListener('click', event => surface.groupMenu(key, event));
     return { element: groupRow };

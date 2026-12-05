@@ -105,12 +105,20 @@ class FieldGroupModal extends Modal {
   onClose() { closeDatePickers(); this.contentEl.empty(); }
 }
 class RecordModal extends Modal {
-  constructor(app, fields, values, onSave) { super(app); this.fields = fields; this.values = { ...values }; this.onSave = onSave; }
+  constructor(app, fields, values, onSave, attachmentContext = {}) { super(app); this.fields = fields; this.values = JSON.parse(JSON.stringify(values)); this.onSave = onSave; this.attachmentContext = attachmentContext; }
   onOpen() {
+    this.recordAlive = true; this.attachmentControls = [];
     this.setTitle('编辑记录');
     for (const field of this.fields) {
       const setting = new Setting(this.contentEl).setName(field.name);
-      if (isSystemTimeField(field)) {
+      if (field.type === 'attachment') {
+        const { renderAttachmentControl } = require('./attachments');
+        this.attachmentControls.push(renderAttachmentControl(setting.controlEl, {
+          app: this.app, baseId: this.attachmentContext.baseId || 'records',
+          alive: () => this.recordAlive && (this.attachmentContext.alive?.() ?? true),
+          getValues: () => this.values[field.id], setValues: values => { this.values[field.id] = values; },
+        }));
+      } else if (isSystemTimeField(field)) {
         setting.controlEl.createSpan({ text: displayValue(field, this.values[field.id]) || '未填写' });
       } else if (field.type === 'link') {
         setting.addDropdown(dropdown => {
@@ -160,8 +168,11 @@ class RecordModal extends Modal {
         });
       }
     }
-    new Setting(this.contentEl).addButton(button => button.setButtonText('保存').setCta().onClick(() => { this.close(); this.onSave(this.values); }));
+    new Setting(this.contentEl).addButton(button => button.setButtonText('保存').setCta().onClick(() => {
+      if (this.attachmentControls.some(control => control.busy)) { new Notice('请等待附件保存完成。'); return; }
+      this.close(); this.onSave(this.values);
+    }));
   }
-  onClose() { closeDatePickers(); this.contentEl.empty(); }
+  onClose() { this.recordAlive = false; closeDatePickers(); this.contentEl.empty(); }
 }
 module.exports = { ConfirmModal, FieldGroupModal, TextPrompt, FieldModal, RecordModal };

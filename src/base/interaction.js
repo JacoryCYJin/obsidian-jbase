@@ -376,6 +376,14 @@ class GridInteraction {
   paste(event) {
     if (this.editing(event.target) || !this.bounds()) return;
     event.preventDefault();
+    const files = [...(event.clipboardData?.files || [])];
+    if (files.length) {
+      const bounds = this.bounds(), field = this.fields[bounds.left], row = this.adapter.getRowData(bounds.top);
+      if (bounds.left !== bounds.right || bounds.top !== bounds.bottom || field?.type !== 'attachment' || !row) {
+        new Notice('请先选择一个附件单元格，再粘贴文件。'); return;
+      }
+      void this.surface.addAttachmentFiles(row, field, files).catch(error => new Notice(error.message)); return;
+    }
     try {
       const matrix = decodeCells(event.clipboardData.getData('text/plain'));
       const encoded = event.clipboardData.getData('application/x-jdoc-base-cells');
@@ -389,8 +397,9 @@ class GridInteraction {
         if (isSystemTimeField(field)) continue;
         const sameType = typed?.fields?.[sx]?.type === field.type;
         const sameOptions = JSON.stringify(typed?.fields?.[sx]?.options) === JSON.stringify(field.options);
-        const value = sameType && (sameOptions || !['singleSelect', 'multiSelect'].includes(field.type))
+        let value = sameType && (sameOptions || !['singleSelect', 'multiSelect'].includes(field.type))
           ? typed.values[sy][sx] : parseCell(field, matrix[sy][sx]);
+        if (field.type === 'attachment') value = require('./attachment-values').attachmentValues(value);
         const row = this.adapter.getRowData(bounds.top + y);
         if (row) changes.push({ row, field, value });
       }

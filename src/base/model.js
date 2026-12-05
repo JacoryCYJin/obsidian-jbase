@@ -1,5 +1,6 @@
 const { matchesCondition, matchesConditions, dayString, isDateField, isNumericField } = require('./conditions');
 const { MODIFIED_TIME, CREATED_TIME, isSystemTimeField } = require('./modified-time');
+const { attachmentValues } = require('./attachment-values');
 const FIELD_TYPE_GROUPS = [
   ['常规', [
     ['text', '文本'],
@@ -9,6 +10,7 @@ const FIELD_TYPE_GROUPS = [
     ['number', '数字'],
     ['checkbox', '复选框'],
     ['url', '超链接'],
+    ['attachment', '附件'],
   ]],
   ['业务', [
     ['progress', '进度'],
@@ -30,6 +32,7 @@ const TYPE_ICONS = {
   number: 'hash',
   checkbox: 'square-check',
   url: 'link-2',
+  attachment: 'paperclip',
   progress: 'gauge',
   currency: 'circle-dollar-sign',
   rating: 'star',
@@ -117,11 +120,12 @@ function progressPercent(field, value) {
 }
 let sequence = 0;
 function uid(prefix) { sequence += 1; return `${prefix}_${Date.now().toString(36)}_${sequence.toString(36)}`; }
-function emptyValue(field) { return ['multiSelect', 'link'].includes(field.type) ? [] : field.type === 'checkbox' ? false : ''; }
+function emptyValue(field) { return ['multiSelect', 'link', 'attachment'].includes(field.type) ? [] : field.type === 'checkbox' ? false : ''; }
 function createField(name = '新字段', type = 'text', options = []) {
   return { id: uid('field'), name, type, width: type === 'text' ? 220 : 150, options: options.map((option, index) => typeof option === 'string' ? { id: uid('option'), name: option, color: ['gray', 'blue', 'green', 'orange', 'purple'][index % 5] } : option) };
 }
 function validDefaultValue(field) {
+  if (field.type === 'attachment') return [];
   if (field.type === 'singleSelect') {
     const validIds = new Set((field.options || []).map(o => o.id));
     return typeof field.defaultValue === 'string' && validIds.has(field.defaultValue) ? field.defaultValue : '';
@@ -168,6 +172,9 @@ function normalizeDocument(value) {
     }
   });
   value.rows.forEach(row => { row.id ||= uid('row'); row.parentId ||= null; row.values ||= {}; });
+  for (const field of value.fields.filter(field => field.type === 'attachment')) {
+    for (const row of value.rows) row.values[field.id] = attachmentValues(row.values[field.id]);
+  }
   value.views.forEach(view => { view.id ||= uid('view'); view.search ||= ''; });
   if (!value.views.length) value.views.push(createView());
   if (!value.views.some(view => view.id === value.activeViewId)) value.activeViewId = value.views[0].id;
@@ -294,6 +301,7 @@ function formatNumber(value, precision, thousands = false) {
   return precision == null ? String(num) : num.toFixed(precision);
 }
 function displayValue(field, value) {
+  if (field.type === 'attachment') return attachmentValues(value).map(item => item.name).join('、');
   if (field.type === 'singleSelect') return String(optionById(field, value)?.name ?? (value ?? ''));
   if (field.type === 'multiSelect') return (Array.isArray(value) ? value : []).map(id => optionById(field, id)?.name || id).filter(Boolean).join('、');
   if (field.type === 'checkbox') return value ? '是' : '否';

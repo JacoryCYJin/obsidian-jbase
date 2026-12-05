@@ -33,6 +33,7 @@ function decodeCells(text) {
 function parseCell(field, text) {
   if (isSystemTimeField(field)) throw new Error(`“${field.name}”由系统自动填写。`);
   if (text === '') return emptyValue(field);
+  if (field.type === 'attachment') throw new Error('请通过添加附件、拖入文件或粘贴截图添加文件。');
   if (field.type === 'number' || field.type === 'currency' || field.type === 'progress') {
     const cleaned = String(text).trim().replace(/[,，\s]/g, '').replace(/^(CNY|USD|EUR|GBP|AED|AUD|BRL|CAD|CHF|HKD|INR|IDR|JPY|KRW|MOP\$|MXN|MYR|PHP|PLN|RUB|SGD|THB|TRY|TWD|VND|NT\$|R\$|RM|Rp|dh|zł|[¥$€£₹₩₱₽฿₺₫])+/i, '').replace(/%$/, '');
     const value = Number(cleaned);

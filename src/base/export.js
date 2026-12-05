@@ -1,6 +1,14 @@
 const { Notice, normalizePath } = require('obsidian');
 const { gridFields, visibleRows, displayValue } = require('./model');
 const { t } = require('./i18n');
+const { attachmentValues } = require('./attachment-values');
+
+function exportValue(field, value, markdown = false) {
+  if (field.type !== 'attachment') return displayValue(field, value);
+  return attachmentValues(value).map(item => markdown
+    ? `[${item.name.replace(/[\\[\]]/g, char => '\\' + char)}](<${item.path.split('/').map(encodeURIComponent).join('/')}>)`
+    : `${item.name} (${item.path})`).join(markdown ? '\n' : '; ');
+}
 
 function exportFields(table, view) {
   if (!table) return [];
@@ -25,7 +33,7 @@ function tableToCsv(table, view = null) {
   const rows = exportRows(table, view);
   const lines = [fields.map(f => csvCell(f.name)).join(',')];
   for (const row of rows) {
-    lines.push(fields.map(f => csvCell(displayValue(f, row.values?.[f.id]))).join(','));
+    lines.push(fields.map(f => csvCell(exportValue(f, row.values?.[f.id]))).join(','));
   }
   return '\uFEFF' + lines.join('\r\n') + '\r\n';
 }
@@ -41,7 +49,7 @@ function tableToMarkdown(table, view = null) {
   if (!fields.length) return '';
   const header = `| ${fields.map(f => mdCell(f.name)).join(' | ')} |`;
   const sep = `| ${fields.map(() => '---').join(' | ')} |`;
-  const body = rows.map(row => `| ${fields.map(f => mdCell(displayValue(f, row.values?.[f.id]))).join(' | ')} |`);
+  const body = rows.map(row => `| ${fields.map(f => mdCell(exportValue(f, row.values?.[f.id], true))).join(' | ')} |`);
   return [header, sep, ...body].join('\n') + '\n';
 }
 

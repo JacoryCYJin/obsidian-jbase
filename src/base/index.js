@@ -4,8 +4,10 @@ const { createEmptyBase } = require('./model');
 const { readBaseDocument, updateBaseDocument } = require('./writer');
 const { t } = require('./i18n');
 const { exportActiveTable } = require('./export');
+const { registerAttachmentReferences } = require('./attachments');
 
 function registerJBase(plugin) {
+  registerAttachmentReferences(plugin);
   plugin.readBase = (path, tableName) => readBaseDocument(plugin.app, path, tableName);
   plugin.updateBase = (path, tableName, change) => updateBaseDocument(plugin.app, path, tableName, change);
   plugin.registerView(VIEW_TYPE, leaf => new JDocBaseView(leaf));
