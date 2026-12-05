@@ -113,11 +113,17 @@ class GridInteraction {
   dismissSelections(event) {
     if (!this.table.isConnected) return;
     const target = event.target;
-    if (target.closest('.fe-base-search-popover')) return;
+    if (target.closest('.fe-base-search-popover,.fe-base-config-popover,.fe-base-date-popover,.fe-base-action-menu,.fe-base-multiselect,.fe-base-field-default-list,.fe-base-record-drawer,.modal-container,.menu')) return;
     if (this.surface.selectedColumn && !target.closest('th[data-field-id]')) this.clearColumnSelection();
     const checkbox = target.closest('.fe-base-row-gutter input[type="checkbox"]');
     if (checkbox) return;
-    if (this.surface.selected.size || (this.surface.activeRowId && !target.closest('tr[data-row-id]'))) {
+    const columnHeader = this.table.contains(target) && target.closest('th[data-field-id]');
+    if (!this.position(target) && !columnHeader && (this.anchor || this.end || this.surface.activeCell)) {
+      if (this.surface.finishCellEdit?.() === false) return;
+      (this.surface.grid || this).clearColumnSelection();
+    }
+    const ownRow = this.table.contains(target) && target.closest('tr[data-row-id]');
+    if (this.surface.selected.size || (this.surface.activeRowId && !ownRow)) {
       const changed = [...this.surface.selected];
       if (this.surface.activeRowId) changed.push(this.surface.activeRowId);
       this.surface.selected.clear();
@@ -126,6 +132,9 @@ class GridInteraction {
     }
   }
   clearColumnSelection() {
+    if (this.dragFrame) { window.cancelAnimationFrame(this.dragFrame); this.dragFrame = 0; }
+    this.pendingDragEnd = null;
+    this.dragging = false;
     this.surface.selectedColumn = null;
     this.surface.activeCell = null;
     this.anchor = null;
@@ -188,8 +197,12 @@ class GridInteraction {
       const currentCell = entry.cells[this.end.column] || null;
       if (this.paintedCurrentCell && this.paintedCurrentCell !== currentCell) {
         this.paintedCurrentCell.classList.remove('is-current-cell');
+        this.paintedCurrentCell.parentElement?.classList.remove('has-current-title-cell');
       }
-      if (currentCell) currentCell.classList.add('is-current-cell');
+      if (currentCell) {
+        currentCell.classList.add('is-current-cell');
+        currentCell.parentElement.classList.toggle('has-current-title-cell', currentCell.classList.contains('fe-base-title-cell'));
+      }
       this.paintedCurrentCell = currentCell;
     }
   }
@@ -213,8 +226,12 @@ class GridInteraction {
     const nextCurrent = this.end ? this.cell(this.end) : null;
     if (this.paintedCurrentCell && this.paintedCurrentCell !== nextCurrent) {
       this.paintedCurrentCell.classList.remove('is-current-cell');
+      this.paintedCurrentCell.parentElement?.classList.remove('has-current-title-cell');
     }
-    if (nextCurrent) nextCurrent.classList.add('is-current-cell');
+    if (nextCurrent) {
+      nextCurrent.classList.add('is-current-cell');
+      nextCurrent.parentElement.classList.toggle('has-current-title-cell', nextCurrent.classList.contains('fe-base-title-cell'));
+    }
     this.paintedCurrentCell = nextCurrent;
     this.paintedBounds = next ? { ...next } : null;
 
