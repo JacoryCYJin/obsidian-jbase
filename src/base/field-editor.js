@@ -133,7 +133,7 @@ function openFieldEditor(surface, anchor, field, onSave) {
     typeTrigger.addEventListener('click', () => {
       const open = typeList.hasAttribute('hidden');
       typeList.toggleAttribute('hidden', !open); typeTrigger.setAttribute('aria-expanded', String(open));
-      if (open) { positionTypeList(); typeSearch.focus(); }
+      if (open) positionTypeList();
     });
     typeTrigger.addEventListener('keydown', event => {
       if (!['ArrowRight', 'ArrowDown'].includes(event.key)) return;
@@ -342,7 +342,6 @@ function openFieldEditor(surface, anchor, field, onSave) {
         document.addEventListener('keydown', onKeyDown, true);
         document.addEventListener('scroll', onScroll, true);
         window.addEventListener('resize', cleanupDefaultList);
-        optSearch.focus();
       };
       defaultTrigger.addEventListener('click', openDefaultList);
       defaultTrigger.addEventListener('keydown', event => {

@@ -811,9 +811,15 @@ class JDocBaseView extends TextFileView {
     input.focus(); if (initial === undefined) input.select();
   }
   editSingleSelect(button, row, field) {
-    document.querySelector('.fe-base-multiselect')?.remove();
+    const existing = document.querySelector('.fe-base-multiselect');
+    if (existing) {
+      const same = existing.feBaseAnchor === button;
+      if (existing.feBaseClose) existing.feBaseClose(); else existing.remove();
+      if (same) return;
+    }
     const panel = document.body.createDiv({ cls: 'fe-base-multiselect fe-base-single-select', attr: { role: 'dialog', 'aria-label': `编辑${field.name}` } });
     const close = () => { panel.remove(); document.removeEventListener('pointerdown', dismiss, true); };
+    panel.feBaseAnchor = button; panel.feBaseClose = close;
     const choose = value => { close(); this.mutate(() => { row.values[field.id] = value; }); };
     const empty = panel.createEl('button', { cls: 'fe-base-select-empty clickable-icon', attr: { type: 'button' }, text: '未填写' }); empty.addEventListener('click', () => choose(''));
     for (const option of field.options) {
@@ -821,12 +827,19 @@ class JDocBaseView extends TextFileView {
     }
     const rect = button.getBoundingClientRect(), box = panel.getBoundingClientRect();
     panel.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - box.width - 8))}px`; panel.style.top = `${Math.min(window.innerHeight - box.height - 8, rect.bottom + 4)}px`;
-    const dismiss = event => { if (!panel.contains(event.target) && event.target !== button) close(); };
+    const dismiss = event => { if (!panel.contains(event.target) && !button.contains(event.target)) close(); };
     document.addEventListener('pointerdown', dismiss, true);
   }
   editMultiSelect(button, row, field, paint) {
-    document.querySelector('.fe-base-multiselect')?.remove();
+    const existing = document.querySelector('.fe-base-multiselect');
+    if (existing) {
+      const same = existing.feBaseAnchor === button;
+      if (existing.feBaseClose) existing.feBaseClose(); else existing.remove();
+      if (same) return;
+    }
     const panel = document.body.createDiv({ cls: 'fe-base-multiselect', attr: { role: 'dialog', 'aria-label': `编辑${field.name}` } });
+    const close = () => { panel.remove(); document.removeEventListener('pointerdown', dismiss, true); this.renderBody(); };
+    panel.feBaseAnchor = button; panel.feBaseClose = close;
     const checkMap = new Map();
     for (const option of field.options) {
       const label = panel.createEl('label'); const input = label.createEl('input', { attr: { type: 'checkbox' } }); input.checked = (row.values[field.id] || []).includes(option.id);
@@ -841,7 +854,7 @@ class JDocBaseView extends TextFileView {
     }
     const rect = button.getBoundingClientRect(), box = panel.getBoundingClientRect();
     panel.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - box.width - 8))}px`; panel.style.top = `${Math.min(window.innerHeight - box.height - 8, rect.bottom + 4)}px`;
-    const dismiss = event => { if (!panel.contains(event.target) && event.target !== button) { panel.remove(); document.removeEventListener('pointerdown', dismiss, true); this.renderBody(); } };
+    const dismiss = event => { if (!panel.contains(event.target) && !button.contains(event.target)) close(); };
     document.addEventListener('pointerdown', dismiss, true);
   }
   fieldMenu(field, event) { fieldMenu(this, field, event); }

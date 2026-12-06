@@ -47,11 +47,12 @@ function select(parent, label, value, options, change) {
         change(id);
       },
     })), {
+      anchor: element,
       label,
       className: 'fe-base-select-menu',
       onClose: () => { if (element.isConnected) element.setAttribute('aria-expanded', 'false'); },
     });
-    menu.feBaseAnchor = element;
+    if (menu) menu.feBaseAnchor = element;
   });
   return element;
 }
@@ -170,7 +171,19 @@ function closeActionMenus() {
 }
 
 function openActionMenu(targetOrEvent, items, options = {}) {
+  const anchorEl = options.anchor instanceof HTMLElement
+    ? options.anchor
+    : targetOrEvent instanceof HTMLElement
+      ? targetOrEvent
+      : targetOrEvent?.currentTarget instanceof HTMLElement
+        ? targetOrEvent.currentTarget
+        : targetOrEvent?.target instanceof HTMLElement
+          ? targetOrEvent.target
+          : null;
+  const isSame = !!anchorEl && [...document.querySelectorAll('.fe-base-action-menu')]
+    .some(existing => existing.feBaseAnchor === anchorEl);
   closeActionMenus();
+  if (isSame) return { menu: null, close() {} };
   const menu = document.body.createDiv({
     cls: ['fe-base-action-menu', options.className || ''].filter(Boolean).join(' '),
     attr: { role: 'menu', 'aria-label': options.label || '操作菜单' },
@@ -187,7 +200,7 @@ function openActionMenu(targetOrEvent, items, options = {}) {
     options.onClose?.();
   };
   const dismiss = event => {
-    if (!menu.contains(event.target)) close();
+    if (!menu.contains(event.target) && !(anchorEl && anchorEl.contains(event.target))) close();
   };
   const keydown = event => {
     if (event.key === 'Escape') {
@@ -236,22 +249,14 @@ function openActionMenu(targetOrEvent, items, options = {}) {
   if (hasPointer) {
     left = targetOrEvent.clientX;
     top = targetOrEvent.clientY;
-  } else {
-    const anchorEl = targetOrEvent instanceof HTMLElement
-      ? targetOrEvent
-      : targetOrEvent?.currentTarget instanceof HTMLElement
-        ? targetOrEvent.currentTarget
-        : targetOrEvent?.target instanceof HTMLElement
-          ? targetOrEvent.target
-          : null;
-    if (anchorEl) {
-      const rect = anchorEl.getBoundingClientRect();
-      left = rect.left;
-      top = rect.bottom + 4;
-    }
+  } else if (anchorEl) {
+    const rect = anchorEl.getBoundingClientRect();
+    left = rect.left;
+    top = rect.bottom + 4;
   }
   menu.style.left = `${Math.max(8, Math.min(left, window.innerWidth - box.width - 8))}px`;
   menu.style.top = `${Math.max(8, Math.min(top, window.innerHeight - box.height - 8))}px`;
+  menu.feBaseAnchor = anchorEl;
   menu.feBaseClose = close;
   document.addEventListener('pointerdown', dismiss, true);
   document.addEventListener('keydown', keydown, true);

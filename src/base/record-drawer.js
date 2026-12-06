@@ -54,9 +54,16 @@ function openAddRecordDrawer(surface) {
   };
 
   const openOptionPicker = (anchor, field, multi, onChange) => {
-    document.querySelector('.fe-base-multiselect')?.remove();
+    const existing = document.querySelector('.fe-base-multiselect');
+    if (existing) {
+      const same = existing.feBaseAnchor === anchor;
+      if (existing.feBaseClose) existing.feBaseClose(); else existing.remove();
+      if (same) return;
+    }
     const panel = document.body.createDiv({ cls: `fe-base-multiselect ${multi ? '' : 'fe-base-single-select'}`, attr: { role: 'dialog', 'aria-label': `选择${field.name}` } });
     const closePicker = () => { panel.remove(); document.removeEventListener('pointerdown', dismiss, true); };
+    panel.feBaseAnchor = anchor;
+    panel.feBaseClose = closePicker;
     if (!multi) {
       const emptyBtn = panel.createEl('button', { cls: 'fe-base-select-empty clickable-icon', attr: { type: 'button' }, text: '未填写' });
       emptyBtn.addEventListener('click', () => { draft[field.id] = ''; closePicker(); onChange(); });

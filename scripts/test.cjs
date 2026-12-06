@@ -712,6 +712,121 @@ const { JDocBaseView, pushHistory, MAX_UNDO_STEPS } = require(path.join(rootDir,
   editTable.remove();
   console.log("PASS text editor soft wrap, CSS wrap/overflow rules, and exact string preservation");
 
+  // Same-day date/createdTime sort tie-breaker (9->0 puts later-inserted rows first; ISO timestamps keep exact ordering)
+  {
+    const { orderedRows, gridFields } = require(path.join(rootDir, "src/base/model.js"));
+    const tieDoc = {
+      id: "t_sort",
+      name: "Sort",
+      fields: [
+        { id: "title", name: "标题", type: "text", width: 120, options: [] },
+        { id: "date", name: "创建时间", type: "createdTime", width: 120, options: [] },
+      ],
+      rows: [
+        { id: "r1", parentId: null, values: { title: "早创建", date: "2026-12-06" } },
+        { id: "r2", parentId: null, values: { title: "中创建", date: "2026-12-06" } },
+        { id: "r3", parentId: null, values: { title: "晚创建", date: "2026-12-06" } },
+      ],
+      views: [{ id: "v1", name: "默认", type: "grid", sort: { field: "date", direction: "desc" } }],
+      activeViewId: "v1",
+    };
+    assert.deepStrictEqual(orderedRows(tieDoc, tieDoc.views[0]).map(r => r.id), ["r3", "r2", "r1"]);
+    tieDoc.views[0].sort.direction = "asc";
+    assert.deepStrictEqual(orderedRows(tieDoc, tieDoc.views[0]).map(r => r.id), ["r1", "r2", "r3"]);
+    const isoDoc = {
+      ...tieDoc,
+      rows: [
+        { id: "r1", parentId: null, values: { title: "10:00", date: "2026-12-06T10:00:00+08:00" } },
+        { id: "r2", parentId: null, values: { title: "18:00", date: "2026-12-06T18:00:00+08:00" } },
+        { id: "r3", parentId: null, values: { title: "12:00", date: "2026-12-06T12:00:00+08:00" } },
+      ],
+      views: [{ id: "v1", name: "默认", type: "grid", sort: { field: "date", direction: "desc" } }],
+    };
+    assert.deepStrictEqual(orderedRows(isoDoc, isoDoc.views[0]).map(r => r.id), ["r2", "r3", "r1"]);
+  }
+
+  // Consecutive hide and unhide in field settings panel must keep updating live view
+  {
+    const { openFieldPanel } = require(path.join(rootDir, "src/base/field-settings.js"));
+    const { gridFields } = require(path.join(rootDir, "src/base/model.js"));
+    const fieldView = makeDeleteView();
+    fieldView.app = { scope: {}, keymap: { pushScope() {}, popScope() {} } };
+    fieldView.renderToolbar = () => {};
+    let bodyRenders = 0;
+    fieldView.renderBody = () => { bodyRenders += 1; };
+    const anchor = document.body.createEl("button");
+    openFieldPanel(fieldView, anchor);
+    const panel = document.querySelector(".fe-base-config-popover");
+    assert.ok(panel, "Field config panel should mount");
+    assert.notStrictEqual(document.activeElement, panel.querySelector(".fe-base-field-search-input"), "Opening field panel must not auto-focus search input");
+    const baseStyles = fs.readFileSync(path.join(rootDir, "src/base/styles.css"), "utf8");
+    assert.ok(baseStyles.includes('.fe-base-field-type-list .fe-base-field-type-search input[type="search"]:focus'));
+    assert.ok(baseStyles.includes("border: 0; background: transparent; box-shadow: none; outline: none;"));
+    const targetFieldId = fieldView.doc.fields[1].id;
+    const targetRow = panel.querySelector(`[data-field-id="${targetFieldId}"]`);
+    assert.ok(targetRow, "Non-primary field row should exist in field config panel");
+    targetRow.querySelector('button[aria-label="隐藏字段"]').click();
+    assert.strictEqual(fieldView.doc.views[0].hiddenFields.includes(targetFieldId), true);
+    assert.strictEqual(gridFields(fieldView.doc, fieldView.view).some(f => f.id === targetFieldId), false);
+    const refreshedRow = panel.querySelector(`[data-field-id="${targetFieldId}"]`);
+    refreshedRow.querySelector('button[aria-label="显示字段"]').click();
+    assert.strictEqual(fieldView.doc.views[0].hiddenFields.includes(targetFieldId), false, "Second click on same open panel must unhide in live view");
+    assert.strictEqual(gridFields(fieldView.doc, fieldView.view).some(f => f.id === targetFieldId), true);
+    assert.strictEqual(bodyRenders, 2);
+    fieldView.closeConfigPanel?.();
+    anchor.remove();
+  }
+  console.log("PASS same-day date desc tie-breaker and consecutive field visibility toggles");
+
+  // Clicking the same trigger again (including pointerdown -> click) must close open dropdowns/pickers
+  {
+    const { select } = require(path.join(rootDir, "src/base/panel.js"));
+    const { openDatePicker } = require(path.join(rootDir, "src/base/date-picker.js"));
+    const triggerHost = document.body.createDiv();
+    const sel = select(triggerHost, "测试条件", "a", [["a", "选项A"], ["b", "选项B"]], () => {});
+    sel.click();
+    assert.ok(document.querySelector(".fe-base-select-menu"), "First click should open select menu");
+    assert.strictEqual(sel.getAttribute("aria-expanded"), "true");
+    sel.firstElementChild.dispatchEvent(new dom.window.Event("pointerdown", { bubbles: true }));
+    assert.ok(document.querySelector(".fe-base-select-menu"), "pointerdown on trigger must not pre-dismiss menu before click");
+    sel.click();
+    assert.strictEqual(document.querySelector(".fe-base-select-menu"), null, "Second click on trigger must close select menu");
+    assert.strictEqual(sel.getAttribute("aria-expanded"), "false");
+
+    const cellBtn = triggerHost.createEl("button");
+    const cellChild = cellBtn.createSpan({ text: "标签" });
+    const fakeSurface = makeDeleteView();
+    fakeSurface.renderBody = () => {};
+    const sampleField = { id: "s", name: "状态", type: "singleSelect", options: [{ id: "o1", name: "待定", color: "blue" }] };
+    const sampleRow = { id: "r_s", values: { s: "o1" } };
+    fakeSurface.editSingleSelect(cellBtn, sampleRow, sampleField);
+    assert.ok(document.querySelector(".fe-base-multiselect"));
+    cellChild.dispatchEvent(new dom.window.Event("pointerdown", { bubbles: true }));
+    assert.ok(document.querySelector(".fe-base-multiselect"));
+    fakeSurface.editSingleSelect(cellBtn, sampleRow, sampleField);
+    assert.strictEqual(document.querySelector(".fe-base-multiselect"), null);
+
+    let multiRenders = 0;
+    fakeSurface.renderBody = () => { multiRenders += 1; };
+    fakeSurface.editMultiSelect(cellBtn, sampleRow, sampleField, () => {});
+    assert.ok(document.querySelector(".fe-base-multiselect"));
+    cellChild.dispatchEvent(new dom.window.Event("pointerdown", { bubbles: true }));
+    assert.ok(document.querySelector(".fe-base-multiselect"));
+    fakeSurface.editMultiSelect(cellBtn, sampleRow, sampleField, () => {});
+    assert.strictEqual(document.querySelector(".fe-base-multiselect"), null);
+    assert.strictEqual(multiRenders, 1);
+
+    const dateAnchor = triggerHost.createEl("button");
+    openDatePicker(dateAnchor, "2026-12-06", {});
+    assert.ok(document.querySelector(".fe-base-date-popover"));
+    dateAnchor.dispatchEvent(new dom.window.Event("pointerdown", { bubbles: true }));
+    assert.ok(document.querySelector(".fe-base-date-popover"));
+    openDatePicker(dateAnchor, "2026-12-06", {});
+    assert.strictEqual(document.querySelector(".fe-base-date-popover"), null);
+    triggerHost.remove();
+  }
+  console.log("PASS click-again toggle-close across select, cell pickers and date picker");
+
   dom.window.close();
 
   console.log("JBASE_ALL_TESTS_OK");
