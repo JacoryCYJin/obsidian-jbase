@@ -763,6 +763,7 @@ class JDocBaseView extends TextFileView {
     if (!display) return;
     const input = document.createElement(field.type === 'text' ? 'textarea' : 'input');
     input.className = 'fe-base-cell-input'; input.setAttribute('aria-label', field.name);
+    if (field.type === 'text') input.wrap = 'soft';
     if (field.type === 'date') { input.type = 'text'; input.placeholder = 'YYYY-MM-DD'; }
     if (['number', 'currency', 'progress'].includes(field.type)) { input.type = 'number'; input.step = 'any'; }
     const original = row.values[field.id] ?? '';

@@ -238,7 +238,7 @@
 /* Grid selection and editing keep the configured row height and column width. */
 .fe-base-cell-display { box-sizing: border-box; width: 100%; max-width: 100%; height: var(--fe-base-text-height, 20px); padding: 0 8px; overflow: hidden; white-space: pre; line-height: 20px; cursor: cell; user-select: none; }
 .fe-base-record-title .fe-base-cell-display { flex: 1; min-width: 0; }
-.fe-base-grid textarea.fe-base-cell-input { display: block; box-sizing: border-box; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 7px 8px; resize: none; white-space: pre; overflow: auto; font: inherit; line-height: 22px; }
+.fe-base-grid textarea.fe-base-cell-input { display: block; box-sizing: border-box; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 7px 8px; resize: none; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; overflow-x: hidden; overflow-y: auto; font: inherit; line-height: 22px; }
 .fe-base-grid td[data-field-id] { position: relative; }
 .fe-base-grid td.is-cell-selected { background: color-mix(in srgb, var(--interactive-accent) 9%, var(--background-primary)); }
 .fe-base-grid td.is-current-cell { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
@@ -272,7 +272,7 @@
 .fe-base-grid tbody tr[data-row-id] > td > input[type="checkbox"] { margin-top: 10px; }
 .fe-base-grid td > .fe-base-progress-cell { height: 20px; }
 .fe-base-grid td > textarea.fe-base-cell-input { position: absolute; inset: 0; }
-.fe-base-grid .fe-base-record-title textarea.fe-base-cell-input { flex: 1; min-width: 0; }
+.fe-base-grid .fe-base-record-title textarea.fe-base-cell-input { flex: 1; min-width: 0; align-self: stretch; }
 .fe-base-grid[data-row-height="medium"] { --fe-base-text-height: 40px; }
 .fe-base-grid[data-row-height="high"] { --fe-base-text-height: 60px; }
 .fe-base-grid[data-row-height="extra"] { --fe-base-text-height: 80px; }
@@ -1111,6 +1111,13 @@ body[data-jbase-accent="gray"] :is(.fe-base-view, .fe-base-config-popover, .fe-b
   font-size: 13px;
   line-height: 20px;
   resize: vertical;
+}
+.fe-base-drawer-textarea {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 .fe-base-drawer-input:hover, .fe-base-drawer-textarea:hover { background: var(--background-modifier-hover); }
 .fe-base-drawer-input:focus, .fe-base-drawer-textarea:focus {
