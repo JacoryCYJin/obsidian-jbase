@@ -4,7 +4,7 @@ const { FieldModal } = require('./modals');
 const { openFieldEditor } = require('./field-editor');
 const { openPanel, openActionMenu, button, iconButton, reorder, select, segmented } = require('./panel');
 
-function renderFieldListSection(content, surface, view, refresh) {
+function renderFieldListSection(content, surface, refresh) {
   let query = '';
   const searchWrap = content.createDiv({ cls: 'fe-base-field-search' });
   const searchIcon = searchWrap.createSpan({ cls: 'fe-base-field-search-icon' });
@@ -13,6 +13,7 @@ function renderFieldListSection(content, surface, view, refresh) {
   const list = content.createDiv({ cls: 'fe-base-field-list' });
   const paint = () => {
     list.empty();
+    const view = surface.view;
     const fields = orderedFields(surface.doc, view), shownGroups = new Set();
     for (const field of fields.filter(field => field.name.toLowerCase().includes(query))) {
       const group = surface.doc.fieldGroups?.find(group => group.fields.includes(field.id));
@@ -21,10 +22,14 @@ function renderFieldListSection(content, surface, view, refresh) {
         const header = list.createDiv({ cls: 'fe-base-config-row fe-base-field-group' });
         header.createSpan({ text: group.name, attr: { title: group.description || '' } });
         iconButton(header, '显示或隐藏编组', 'eye', () => {
-          const hide = !group.fields.every(id => view.hiddenFields?.includes(id));
-          const hidden = new Set(view.hiddenFields || []);
-          for (const id of group.fields) if (id !== primaryField(surface.doc).id) hide ? hidden.add(id) : hidden.delete(id);
-          view.hiddenFields = [...hidden]; surface.configurationChanged(); paint();
+          surface.mutateView(() => {
+            const current = surface.view;
+            const hide = !group.fields.every(id => current.hiddenFields?.includes(id));
+            const hidden = new Set(current.hiddenFields || []);
+            for (const id of group.fields) if (id !== primaryField(surface.doc).id) hide ? hidden.add(id) : hidden.delete(id);
+            current.hiddenFields = [...hidden];
+          });
+          paint();
         });
         iconButton(header, '编辑字段编组', 'pencil', () => surface.editFieldGroup(group, refresh));
         iconButton(header, '解散字段编组', 'ungroup', () => { surface.mutate(() => { surface.doc.fieldGroups = surface.doc.fieldGroups.filter(item => item.id !== group.id); }, false); surface.configurationChanged(); paint(); });
@@ -35,7 +40,8 @@ function renderFieldListSection(content, surface, view, refresh) {
         const moved = fields[index], group = surface.doc.fieldGroups?.find(group => group.fields.includes(moved.id));
         const adjacent = [fields[index - 1], fields[index + 1]].filter(Boolean);
         if (group && !adjacent.some(field => group.fields.includes(field.id))) surface.mutate(() => removeFieldFromGroup(surface.doc, moved.id), false);
-        view.fieldOrder = fields.map(field => field.id); surface.configurationChanged(); paint();
+        surface.mutateView(() => { surface.view.fieldOrder = fields.map(field => field.id); });
+        paint();
       });
       const label = row.createEl('button', { cls: 'fe-base-config-add fe-base-field-row-name clickable-icon', attr: { type: 'button', title: field.description || field.name } });
       const typeIcon = label.createSpan({ cls: 'fe-base-field-type-icon' });
@@ -48,8 +54,12 @@ function renderFieldListSection(content, surface, view, refresh) {
         setIcon(lock, 'lock-keyhole');
       } else {
         iconButton(row, view.hiddenFields?.includes(field.id) ? '显示字段' : '隐藏字段', view.hiddenFields?.includes(field.id) ? 'eye-off' : 'eye', () => {
-          const hidden = new Set(view.hiddenFields || []); hidden.has(field.id) ? hidden.delete(field.id) : hidden.add(field.id);
-          view.hiddenFields = [...hidden]; surface.configurationChanged(); paint();
+          surface.mutateView(() => {
+            const current = surface.view;
+            const hidden = new Set(current.hiddenFields || []); hidden.has(field.id) ? hidden.delete(field.id) : hidden.add(field.id);
+            current.hiddenFields = [...hidden];
+          });
+          paint();
         });
       }
       iconButton(row, '字段更多操作', 'ellipsis', event => {
@@ -73,34 +83,30 @@ function renderFieldListSection(content, surface, view, refresh) {
 }
 
 function openFieldPanel(surface, anchor) {
-  const view = surface.beginViewEdit();
   openPanel(surface, anchor, '字段配置', (content, _close, refresh) => {
-    const search = renderFieldListSection(content, surface, view, refresh);
-    search.focus();
+    renderFieldListSection(content, surface, refresh);
   }, false, { hideTitle: true, size: 'field' });
 }
 
 function openKanbanCardConfigPanel(surface, anchor) {
-  const view = surface.beginViewEdit();
   openPanel(surface, anchor, '卡片配置', (content, _close, refresh) => {
+    const view = surface.view;
     const top = content.createDiv({ cls: 'fe-base-card-config-top' });
     const densityRow = top.createDiv({ cls: 'fe-base-card-config-row' });
     densityRow.createSpan({ cls: 'fe-base-config-label', text: '展示模式' });
     segmented(densityRow, '展示模式', view.cardDensity === 'compact' ? 'compact' : 'regular', [['regular', '常规'], ['compact', '紧凑']], value => {
-      view.cardDensity = value;
-      surface.configurationChanged();
+      surface.mutateView(() => { surface.view.cardDensity = value; });
       refresh();
     });
     const namesRow = top.createDiv({ cls: 'fe-base-card-config-row' });
     namesRow.createSpan({ cls: 'fe-base-config-label', text: '展示字段名' });
     const showNames = !!view.showCardFieldNames;
     const eyeBtn = iconButton(namesRow, showNames ? '隐藏字段名' : '展示字段名', showNames ? 'eye' : 'eye-off', () => {
-      view.showCardFieldNames = !view.showCardFieldNames;
-      surface.configurationChanged();
+      surface.mutateView(() => { surface.view.showCardFieldNames = !surface.view.showCardFieldNames; });
       refresh();
     });
     eyeBtn.classList.toggle('is-active', showNames);
-    renderFieldListSection(content, surface, view, refresh);
+    renderFieldListSection(content, surface, refresh);
   }, false, { hideTitle: true, size: 'field' });
 }
 function openViewPanel(surface, anchor) {

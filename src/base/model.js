@@ -473,14 +473,21 @@ function parentIdFor(row, view) {
 }
 function orderedRows(data, view, primaryView = null) {
   const rows = data.rows.slice(), sorts = effectiveSortsForView(data, view, primaryView).filter(sort => fieldById(data, sort.field));
-  if (sorts.length) rows.sort((a, b) => {
-    for (const sort of sorts) {
-      const result = compareValues(fieldById(data, sort.field), a, b, sort.direction, sort.textOrder);
-      if (result) return result;
-    }
-    return 0;
-  });
-  else if (view.rowOrder) {
+  if (sorts.length) {
+    const rowIndex = new Map(data.rows.map((row, index) => [row.id, index]));
+    const dateTieSort = [...sorts].reverse().find(sort => isDateField(fieldById(data, sort.field)));
+    rows.sort((a, b) => {
+      for (const sort of sorts) {
+        const result = compareValues(fieldById(data, sort.field), a, b, sort.direction, sort.textOrder);
+        if (result) return result;
+      }
+      if (dateTieSort) {
+        const ai = rowIndex.get(a.id) ?? 0, bi = rowIndex.get(b.id) ?? 0;
+        return dateTieSort.direction === 'desc' ? bi - ai : ai - bi;
+      }
+      return 0;
+    });
+  } else if (view.rowOrder) {
     const positions = new Map(view.rowOrder.map((id, index) => [id, index]));
     rows.sort((a, b) => (positions.get(a.id) ?? Infinity) - (positions.get(b.id) ?? Infinity));
   }

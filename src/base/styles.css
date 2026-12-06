@@ -877,8 +877,11 @@ button.fe-base-config-select.fe-base-select-trigger {
 .fe-base-field-search { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--background-modifier-border); }
 .fe-base-field-search-icon { display: inline-flex; align-items: center; color: var(--text-muted); flex: 0 0 auto; }
 .fe-base-field-search-icon svg { width: 14px; height: 14px; }
-.fe-base-config-popover .fe-base-field-search-input { flex: 1; min-width: 0; height: 24px; padding: 0; border: 0; background: transparent; box-shadow: none; color: var(--text-normal); font-size: 13px; }
-.fe-base-config-popover .fe-base-field-search-input:focus { outline: none; box-shadow: none; }
+.fe-base-config-popover .fe-base-field-search input[type="search"].fe-base-field-search-input { flex: 1; min-width: 0; height: 24px; padding: 0; border: 0; background: transparent; box-shadow: none; color: var(--text-normal); font-size: 13px; outline: none; }
+.fe-base-config-popover .fe-base-field-search input[type="search"].fe-base-field-search-input:hover,
+.fe-base-config-popover .fe-base-field-search input[type="search"].fe-base-field-search-input:focus,
+.fe-base-config-popover .fe-base-field-search input[type="search"].fe-base-field-search-input:focus-visible,
+.fe-base-config-popover .fe-base-field-search input[type="search"].fe-base-field-search-input:active { border: 0; background: transparent; box-shadow: none; outline: none; }
 .fe-base-config-popover .fe-base-field-list { margin-top: 0; padding: 6px; }
 .fe-base-config-popover .fe-base-field-list-row { min-height: 32px; margin-bottom: 1px; border-radius: 5px; }
 .fe-base-config-popover .fe-base-field-list-row:hover { background: var(--background-modifier-hover); }
@@ -1014,7 +1017,11 @@ body[data-jbase-accent="gray"] :is(.fe-base-view, .fe-base-config-popover, .fe-b
 /* Feishu-aligned field editor enhancements */
 .fe-base-field-type-search { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--background-modifier-border); color: var(--text-faint); }
 .fe-base-field-type-search svg { width: 14px; height: 14px; flex: 0 0 auto; }
-.fe-base-field-type-search input { flex: 1; min-width: 0; height: 24px; padding: 0; border: 0; background: transparent; box-shadow: none; color: var(--text-normal); font-size: 13px; outline: none; }
+.fe-base-field-type-list .fe-base-field-type-search input[type="search"] { flex: 1; min-width: 0; height: 24px; padding: 0; border: 0; background: transparent; box-shadow: none; color: var(--text-normal); font-size: 13px; outline: none; }
+.fe-base-field-type-list .fe-base-field-type-search input[type="search"]:hover,
+.fe-base-field-type-list .fe-base-field-type-search input[type="search"]:focus,
+.fe-base-field-type-list .fe-base-field-type-search input[type="search"]:focus-visible,
+.fe-base-field-type-list .fe-base-field-type-search input[type="search"]:active { border: 0; background: transparent; box-shadow: none; outline: none; }
 .fe-base-field-type-items { padding: 4px; }
 .fe-base-field-type-group-label { padding: 6px 8px 3px; color: var(--text-faint); font-size: 11px; font-weight: 500; }
 .fe-base-field-option-search { width: 100%; margin-bottom: 6px; }

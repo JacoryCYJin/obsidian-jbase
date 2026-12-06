@@ -33,7 +33,10 @@ function closeDatePickers() {
 }
 
 function openDatePicker(anchor, value, { onSelect, onClose, allowClear = true } = {}) {
+  const isSame = !!anchor && [...document.querySelectorAll('.fe-base-date-popover')]
+    .some(existing => existing.feBaseAnchor === anchor);
   closeDatePickers();
+  if (isSame) return { popover: null, close() {} };
   const parsed = parseIsoDate(value);
   const today = todayIso();
   const now = new Date();
@@ -58,6 +61,7 @@ function openDatePicker(anchor, value, { onSelect, onClose, allowClear = true } 
     window.removeEventListener('resize', close);
     onClose?.();
   };
+  popover.feBaseAnchor = anchor;
   popover.feBaseClose = close;
 
   const header = popover.createDiv({ cls: 'fe-base-date-header' });
