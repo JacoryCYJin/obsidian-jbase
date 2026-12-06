@@ -607,6 +607,111 @@ const { JDocBaseView, pushHistory, MAX_UNDO_STEPS } = require(path.join(rootDir,
   assert.strictEqual(copiedPlain.split("\n").length, 600, "Cross-screen copy must include all 600 rows");
   grid.destroy();
   assert.strictEqual(host.querySelector('.fe-base-column-resize-guide'), null);
+
+  // 6. Long-text editor wrap & vertical scroll regression tests
+  const stylesCss = fs.readFileSync(path.join(rootDir, "src/base/styles.css"), "utf8");
+  const extractRuleBodies = selector => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const matches = [...stylesCss.matchAll(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`, "g"))];
+    return matches.map(m => m[1]);
+  };
+  const cellTextareaRules = extractRuleBodies(".fe-base-grid textarea.fe-base-cell-input");
+  assert.ok(cellTextareaRules.length > 0, "Expected .fe-base-grid textarea.fe-base-cell-input rule in styles.css");
+  const cellTextareaCss = cellTextareaRules.join("\n");
+  for (const decl of [
+    /white-space\s*:\s*pre-wrap\s*;/,
+    /overflow-wrap\s*:\s*anywhere\s*;/,
+    /word-break\s*:\s*break-word\s*;/,
+    /overflow-x\s*:\s*hidden\s*;/,
+    /overflow-y\s*:\s*auto\s*;/,
+  ]) {
+    assert.ok(decl.test(cellTextareaCss), `Expected ${decl} in .fe-base-grid textarea.fe-base-cell-input`);
+  }
+  const titleTextareaRules = extractRuleBodies(".fe-base-grid .fe-base-record-title textarea.fe-base-cell-input");
+  assert.ok(titleTextareaRules.length > 0 && /align-self\s*:\s*stretch\s*;/.test(titleTextareaRules.join("\n")), "Expected align-self: stretch on title textarea");
+
+  const drawerTextareaRules = extractRuleBodies(".fe-base-drawer-textarea");
+  assert.ok(drawerTextareaRules.length > 0, "Expected .fe-base-drawer-textarea rule in styles.css");
+  const drawerTextareaCss = drawerTextareaRules.join("\n");
+  for (const decl of [
+    /white-space\s*:\s*pre-wrap\s*;/,
+    /overflow-wrap\s*:\s*anywhere\s*;/,
+    /word-break\s*:\s*break-word\s*;/,
+    /overflow-x\s*:\s*hidden\s*;/,
+    /overflow-y\s*:\s*auto\s*;/,
+  ]) {
+    assert.ok(decl.test(drawerTextareaCss), `Expected ${decl} in .fe-base-drawer-textarea`);
+  }
+  const allCellInputTextareaBlocks = [...stylesCss.matchAll(/([^{}]*textarea\.fe-base-cell-input[^{}]*)\{([^}]*)\}/g)];
+  assert.ok(allCellInputTextareaBlocks.length > 0);
+  for (const [, , body] of allCellInputTextareaBlocks) {
+    assert.ok(!/white-space\s*:\s*pre\s*;/.test(body), "textarea.fe-base-cell-input must not use white-space: pre;");
+  }
+
+  const longUrlText = `第一行内容\nhttps://example.com/${"a".repeat(120)}\n第三行内容`;
+  const editDoc = {
+    id: "tbl_wrap",
+    name: "换行测试表",
+    fields: [{ id: "title", name: "标题", type: "text", width: 160, options: [] }],
+    rows: [{ id: "r_wrap", parentId: null, values: { title: longUrlText } }],
+    views: [{ id: "v_wrap", name: "表格", type: "grid" }],
+    activeViewId: "v_wrap",
+  };
+  const editTable = document.createElement("table");
+  const editRow = document.createElement("tr");
+  const editCell = document.createElement("td");
+  editCell.dataset.rowId = "r_wrap";
+  editCell.dataset.fieldId = "title";
+  const editDisplay = document.createElement("div");
+  editDisplay.className = "fe-base-cell-display";
+  editDisplay.textContent = longUrlText;
+  editCell.appendChild(editDisplay);
+  editRow.appendChild(editCell);
+  editTable.appendChild(editRow);
+  document.body.appendChild(editTable);
+  const editView = Object.create(JDocBaseView.prototype);
+  editView.doc = editDoc;
+  editView.grid = { end: { row: 0, column: 0 }, table: editTable, select() {}, move() {} };
+  editView.mutate = fn => fn();
+
+  // Open + Enter commit preserves exact string and soft wrapping
+  editView.startCellEdit(editCell);
+  let editInput = editCell.querySelector("textarea.fe-base-cell-input");
+  assert.ok(editInput, "Text field edit should mount a textarea");
+  assert.strictEqual(editInput.wrap, "soft");
+  assert.strictEqual(editInput.value, longUrlText);
+  editInput.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  assert.strictEqual(editCell.querySelector("textarea"), null);
+  assert.strictEqual(editDoc.rows[0].values.title, longUrlText);
+
+  // Blur commit preserves exact original string (and modified multi-line URL string)
+  editView.startCellEdit(editCell);
+  editInput = editCell.querySelector("textarea.fe-base-cell-input");
+  assert.strictEqual(editInput.wrap, "soft");
+  assert.strictEqual(editInput.value, longUrlText);
+  editInput.dispatchEvent(new dom.window.Event("blur"));
+  assert.strictEqual(editCell.querySelector("textarea"), null);
+  assert.strictEqual(editDoc.rows[0].values.title, longUrlText);
+
+  const editedLongText = `更新后\nhttps://example.com/${"b".repeat(120)}`;
+  editView.startCellEdit(editCell);
+  editInput = editCell.querySelector("textarea.fe-base-cell-input");
+  editInput.value = editedLongText;
+  editInput.dispatchEvent(new dom.window.Event("blur"));
+  assert.strictEqual(editDoc.rows[0].values.title, editedLongText);
+
+  // Escape cancel preserves exact string before edit
+  editView.startCellEdit(editCell);
+  editInput = editCell.querySelector("textarea.fe-base-cell-input");
+  assert.strictEqual(editInput.wrap, "soft");
+  assert.strictEqual(editInput.value, editedLongText);
+  editInput.value = "临时修改不应保存";
+  editInput.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  assert.strictEqual(editCell.querySelector("textarea"), null);
+  assert.strictEqual(editDoc.rows[0].values.title, editedLongText);
+  editTable.remove();
+  console.log("PASS text editor soft wrap, CSS wrap/overflow rules, and exact string preservation");
+
   dom.window.close();
 
   console.log("JBASE_ALL_TESTS_OK");
