@@ -38,14 +38,14 @@ Module._load = originalLoad;
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const source = (name = '截图.png', bytes = [1, 2, 3]) => ({ name, type: 'image/png', arrayBuffer: async () => Uint8Array.from(bytes).buffer });
 function environment() {
-  const files = new Map(), handlers = {}, cleanups = [], views = [], trash = [], opened = [];
+  const files = new Map(), handlers = {}, cleanups = [], views = [], trash = [], opened = [], shownInFolder = [];
   const addFolder = path => {
     if (files.has(path)) return files.get(path);
     const file = { path, children: [] }; files.set(path, file); return file;
   };
   const add = (path, text = '') => { const file = { path, name: path.split('/').at(-1), extension: path.split('.').at(-1), text, bytes: Buffer.from(text) }; files.set(path, file); return file; };
   const emit = (name, ...args) => { for (const handler of handlers[name] || []) handler(...args); };
-  const app = { vault: {
+  const app = { showInFolder: path => shownInFolder.push(path), vault: {
     getAbstractFileByPath: path => files.get(path), getFiles: () => [...files.values()].filter(file => !file.children),
     createFolder: async path => { if (files.has(path)) throw Error('exists'); return addFolder(path); },
     createBinary: async (path, bytes) => { if (files.has(path)) throw Error('exists'); const file = add(path); file.bytes = Buffer.from(bytes); return file; },
@@ -56,7 +56,7 @@ function environment() {
     on: (name, handler) => { (handlers[name] ||= []).push(handler); return {}; },
   }, workspace: { iterateAllLeaves: callback => views.forEach(view => callback({ view })), openLinkText: async (...args) => opened.push(args) } };
   const plugin = { app, registerEvent() {}, register: fn => cleanups.push(fn) };
-  return { app, plugin, files, add, addFolder, emit, cleanups, views, trash, opened };
+  return { app, plugin, files, add, addFolder, emit, cleanups, views, trash, opened, shownInFolder };
 }
 function baseWith(item) {
   const base = createEmptyBase('附件库'), table = base.tables[0], field = createField('附件', 'attachment');
@@ -71,6 +71,8 @@ function baseWith(item) {
   assert(items.every(item => item.path.startsWith('assets/jbase/base_dev_log/')));
   assert.deepEqual(e.files.get(items[0].path).bytes, Buffer.from([1, 2, 3])); assert.equal(items[0].size, 3);
   assert.equal(items[0].name, '截图.png');
+  const rowItems = await importAttachments(e.app, 'base_dev_log', [source('按行.png')], 'row_001');
+  assert(rowItems[0].path.startsWith('assets/jbase/base_dev_log/row_001/'));
   console.log('PASS attachments are independent Vault copies, keep names and never overwrite same-name files');
 
   for (const path of ['../secret.png', '/secret.png', 'assets/../secret.png', 'https://example.com/a.png', 'a\\b.png']) {
@@ -98,16 +100,20 @@ function baseWith(item) {
 
   // Exercise the actual controls: add, preview, remove and missing-file state.
   const host = document.createElement('div'); document.body.appendChild(host); let value = [];
-  const control = renderAttachmentControl(host, { app: e.app, baseId: 'ui', getValues: () => value, setValues: next => { value = next; } });
+  const control = renderAttachmentControl(host, { app: e.app, baseId: 'ui', rowId: 'row_ui_1', getValues: () => value, setValues: next => { value = next; } });
   await control.add([source()]); assert.equal(value.length, 1); assert(host.querySelector('img'));
+  assert(value[0].path.startsWith('assets/jbase/ui/row_ui_1/'));
   host.querySelector('.fe-base-attachment-open').click();
   assert(previews.at(-1).contentEl.querySelector('img').src.startsWith('app://local/'));
   previews.at(-1).close();
   const path = value[0].path;
+  host.querySelector('.fe-base-attachment-reveal').click();
+  assert.equal(e.shownInFolder.at(-1), path);
   host.querySelector('button[aria-label^="Remove attachment"]').click(); await tick();
   assert.equal(value.length, 0); assert(e.files.has(path), 'Removing the association must not delete the file');
   value = [{ ...items[0], path: 'assets/missing.png' }]; control.refresh();
   assert(host.textContent.includes('Missing:')); host.querySelector('.fe-base-attachment-open').click();
+  assert.equal(host.querySelector('.fe-base-attachment-reveal').disabled, true);
   assert(notices.some(text => text.includes('Attachment missing')));
   console.log('PASS attachment controls add, preview, unlink without deletion, and report missing files');
 

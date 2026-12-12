@@ -13,8 +13,8 @@ async function discardImports(app, items) {
     if (file && !file.children) await app.vault.trash(file, false);
   }
 }
-async function importAttachments(app, baseId, files) {
-  const folder = 'assets/jbase/' + segment(baseId), created = [];
+async function importAttachments(app, baseId, files, rowId) {
+  const folder = rowId ? `assets/jbase/${segment(baseId)}/${segment(rowId)}` : 'assets/jbase/' + segment(baseId), created = [];
   try {
     let current = '';
     for (const part of folder.split('/')) {
@@ -79,8 +79,21 @@ async function downloadAttachment(app, item, doc = document) {
   return { name: item.name, size: bytes.byteLength };
 }
 
+function revealAttachmentFolder(app, item) {
+  const file = app.vault.getAbstractFileByPath(item.path);
+  if (!file || file.children) {
+    new Notice(t('附件文件缺失，请重新添加：', 'Attachment missing. Add it again: ') + item.name);
+    return;
+  }
+  if (typeof app.showInFolder === 'function') {
+    app.showInFolder(item.path);
+    return;
+  }
+  new Notice(t('当前环境不支持打开本地文件夹。', 'Opening the local folder is not supported here.'));
+}
+
 function renderAttachmentControl(host, options) {
-  const { app, baseId, getValues, setValues, alive = () => true, compact = false, onManage } = options;
+  const { app, baseId, rowId, getValues, setValues, alive = () => true, compact = false, onManage } = options;
   const doc = host.ownerDocument, dragType = 'application/x-jbase-attachment', controlId = randomUUID();
   host.classList.add('fe-base-attachments', compact ? 'is-compact' : 'is-expanded');
   host.setAttribute('role', 'group'); host.setAttribute('aria-label', t('附件', 'Attachments')); host.tabIndex = 0;
@@ -121,7 +134,7 @@ function renderAttachmentControl(host, options) {
     busy = true; paint();
     let imported = [], linked = false;
     try {
-      imported = await importAttachments(app, baseId, files);
+      imported = await importAttachments(app, baseId, files, rowId);
       if (!alive()) { await discardImports(app, imported); return; }
       await setValues([...attachmentValues(getValues()), ...imported]); linked = true;
     } catch (error) {
@@ -188,6 +201,9 @@ function renderAttachmentControl(host, options) {
         const download = button(actions, t('下载附件：', 'Download attachment: ') + item.name, 'download', () => {
           void downloadAttachment(app, item, doc).catch(report);
         }, 'fe-base-attachment-download'); download.disabled = missing;
+        const reveal = button(actions, t('打开附件所在文件夹：', 'Show in folder: ') + item.name, 'folder-open', () => {
+          revealAttachmentFolder(app, item);
+        }, 'fe-base-attachment-reveal'); reveal.disabled = missing;
         const move = button(actions, t('拖动调整顺序（Alt + 左右方向键）', 'Drag to reorder (Alt + Left/Right)'), 'move', () => {}, 'fe-base-attachment-move');
         move.draggable = false; move.disabled = busy;
         let pointerDrag = null;
@@ -346,4 +362,4 @@ function registerAttachmentReferences(plugin) {
   return { idle: () => queue };
 }
 
-module.exports = { downloadAttachment, importAttachments, discardImports, renderAttachmentControl, openAttachment, registerAttachmentReferences, isImage };
+module.exports = { downloadAttachment, revealAttachmentFolder, importAttachments, discardImports, renderAttachmentControl, openAttachment, registerAttachmentReferences, isImage };

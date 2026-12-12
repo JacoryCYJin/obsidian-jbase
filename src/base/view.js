@@ -739,7 +739,7 @@ class JDocBaseView extends TextFileView {
     const table = this.doc, file = this.file;
     const alive = () => this.doc === table && this.file === file && table.rows.includes(row)
       && table.fields.some(item => item.id === field.id && item.type === 'attachment');
-    return { app: this.app, baseId: this.base?.id || table.id, alive,
+    return { app: this.app, baseId: this.base?.id || table.id, rowId: row.id, alive,
       getValues: () => row.values[field.id],
       setValues: values => {
         if (!alive()) throw new Error('记录或附件字段已变化，请重新打开。');
@@ -751,7 +751,7 @@ class JDocBaseView extends TextFileView {
   async addAttachmentFiles(row, field, files) {
     const options = this.attachmentOptions(row, field);
     const { importAttachments, discardImports } = require('./attachments');
-    const imported = await importAttachments(this.app, options.baseId, files);
+    const imported = await importAttachments(this.app, options.baseId, files, options.rowId);
     if (!options.alive()) { await discardImports(this.app, imported); return; }
     options.setValues([...attachmentValues(options.getValues()), ...imported]);
   }
