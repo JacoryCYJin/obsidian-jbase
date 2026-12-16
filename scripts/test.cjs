@@ -1032,6 +1032,14 @@ const { JDocBaseView, pushHistory, MAX_UNDO_STEPS } = require(path.join(rootDir,
   }
   console.log("PASS inline toggle chevron & depth-only outline indent alignment");
 
+  // 12. CSS scanner safety: no :has() or scrollbar-width/scrollbar-color in styles.css
+  {
+    const baseStyles = fs.readFileSync(path.join(rootDir, "src/base/styles.css"), "utf8");
+    assert.ok(!/:has\(/.test(baseStyles), "Expected src/base/styles.css not to use :has()");
+    assert.ok(!/\bscrollbar-(width|color)\b/.test(baseStyles), "Expected src/base/styles.css not to use scrollbar-width/scrollbar-color");
+  }
+  console.log("PASS CSS scanner safety: no :has() or css-scrollbar warnings");
+
   dom.window.close();
 
   console.log("JBASE_ALL_TESTS_OK");

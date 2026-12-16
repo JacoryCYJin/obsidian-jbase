@@ -149,13 +149,15 @@ function renderAttachmentControl(host, options) {
   const artwork = (parent, item) => {
     const file = app.vault.getAbstractFileByPath(item.path), missing = !file || !!file.children;
     if (!missing && isImage(item)) {
+      parent.classList.remove('is-file');
       const image = doc.createElement('img'); image.src = app.vault.getResourcePath(file); image.alt = item.name;
       image.loading = 'lazy'; image.draggable = false; parent.appendChild(image);
       image.addEventListener('error', () => {
         const icon = doc.createElement('span'); icon.className = 'fe-base-attachment-file-icon'; setIcon(icon, 'file-warning'); image.replaceWith(icon);
-        parent.classList.add('is-missing'); parent.title = t('图片无法加载：', 'Cannot load image: ') + item.name;
+        parent.classList.add('is-missing', 'is-file'); parent.title = t('图片无法加载：', 'Cannot load image: ') + item.name;
       });
     } else {
+      parent.classList.add('is-file');
       const icon = doc.createElement('span'); icon.className = 'fe-base-attachment-file-icon';
       setIcon(icon, missing ? 'file-warning' : 'file'); parent.appendChild(icon);
       if (!compact && !missing) {
