@@ -128,8 +128,7 @@ function renderRecord(surface, row, fields, primary) {
 function updateRecordOutline(surface, entry, record) {
   const { row, depth, number, childCount } = record;
   if (!entry.outline || entry.outline.number !== number) entry.number.textContent = number == null ? '' : String(number);
-  entry.title.parentElement.style.setProperty('--fe-base-outline-width', `${(depth + 1) * 24}px`);
-  entry.outlineArea.style.setProperty('--fe-base-toggle-left', `${depth * 24 + 3}px`);
+  entry.title.parentElement.style.setProperty('--fe-base-outline-width', `${depth * 24}px`);
   entry.element.classList.toggle('has-inset-separator', record.separatorInset > 0);
   entry.title.parentElement.style.setProperty('--fe-base-separator-inset', `${record.separatorInset || 0}px`);
   entry.title.classList.toggle('has-child-records', childCount > 0);
@@ -144,7 +143,10 @@ function updateRecordOutline(surface, entry, record) {
       const key = surface.rowCollapseKey(row.id);
       const toggle = document.createElement('button');
       toggle.type = 'button'; toggle.className = 'fe-base-record-toggle';
-      toggle.addEventListener('click', () => {
+      toggle.addEventListener('pointerdown', event => event.stopPropagation());
+      toggle.addEventListener('dblclick', event => event.stopPropagation());
+      toggle.addEventListener('click', event => {
+        event.stopPropagation();
         surface.collapsedRows.has(key) ? surface.collapsedRows.delete(key) : surface.collapsedRows.add(key);
         surface.renderAfterCollapse();
       });
@@ -155,7 +157,7 @@ function updateRecordOutline(surface, entry, record) {
       entry.childCountValue = document.createElement('span');
       entry.childCount.appendChild(entry.childCountValue);
       entry.title.querySelector('.fe-base-record-actions').appendChild(entry.childCount);
-      entry.outlineArea.appendChild(entry.marker);
+      entry.title.prepend(entry.marker);
     }
   }
   const collapsed = surface.collapsedRows.has(surface.rowCollapseKey(row.id));
@@ -172,10 +174,11 @@ function updateRecordOutline(surface, entry, record) {
   if (childCount && !collapsed) guideLevels.push(depth);
   const guideKey = `${guideLevels.join(',')}:${record.endsGuide}`;
   if (!entry.outline || entry.outline.guideKey !== guideKey) {
-    for (const guide of entry.outlineArea.querySelectorAll('.fe-base-tree-guide')) guide.remove();
+    for (const guide of entry.title.parentElement.querySelectorAll('.fe-base-tree-guide')) guide.remove();
     for (const level of guideLevels) {
-      const guide = entry.outlineArea.createSpan({ cls: 'fe-base-tree-guide', attr: { 'aria-hidden': 'true' } });
-      guide.style.left = `${level * 24 + 12}px`;
+      const host = level === depth ? entry.title : entry.outlineArea;
+      const guide = host.createSpan({ cls: 'fe-base-tree-guide', attr: { 'aria-hidden': 'true' } });
+      guide.style.left = level === depth ? '12px' : `${level * 24 + 12}px`;
       if (level === depth) guide.classList.add('starts-at-toggle');
       if (level === depth - 1 && record.endsGuide) guide.classList.add('ends-at-node');
     }
