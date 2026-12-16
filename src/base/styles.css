@@ -2001,7 +2001,7 @@ body[data-jbase-accent="gray"] :is(.fe-base-view, .fe-base-config-popover, .fe-b
 .fe-base-attachment-strip { display: flex; align-items: stretch; gap: 6px; min-width: 0; width: 100%; height: 100%; overflow: hidden; }
 .fe-base-grid .fe-base-attachments.is-compact .fe-base-attachment-strip > button.fe-base-attachment-open { flex: 0 0 auto; width: auto; min-width: 0; max-width: none; height: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; aspect-ratio: auto; }
 .fe-base-grid .fe-base-attachments.is-compact .fe-base-attachment-open img { flex: 0 0 auto; width: auto; min-width: 0; max-width: none; height: 100%; max-height: none; border-radius: 0; }
-.fe-base-grid .fe-base-attachments.is-compact .fe-base-attachment-open:not(:has(img)) { width: 40px; }
+.fe-base-grid .fe-base-attachments.is-compact .fe-base-attachment-open.is-file { width: 40px; }
 .fe-base-grid .fe-base-attachments.is-compact .fe-base-attachment-file-icon { width: 100%; height: 100%; }
 .fe-base-grid .fe-base-attachments.is-compact .fe-base-attachment-file-icon svg { width: 65%; height: 65%; max-width: 80px; max-height: 80px; }
 .fe-base-grid .fe-base-attachments.is-compact .fe-base-attachment-overflow { flex: 0 0 auto; align-self: flex-start; padding-top: 4px; }
@@ -2016,7 +2016,10 @@ body[data-jbase-accent="gray"] :is(.fe-base-view, .fe-base-config-popover, .fe-b
 .fe-base-attachment-open img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .fe-base-attachment-manage { margin-left: auto; }
 .fe-base-attachment-overflow { font-size: 11px; color: var(--text-muted); white-space: nowrap; }
-.fe-base-attachment-gallery { display: flex; flex-wrap: nowrap; gap: 8px; height: auto; min-height: 0; overflow-x: auto; overflow-y: hidden; padding: 2px; scrollbar-width: thin; scrollbar-color: var(--background-modifier-border-hover) transparent; overscroll-behavior-x: contain; }
+.fe-base-attachment-gallery { display: flex; flex-wrap: nowrap; gap: 8px; height: auto; min-height: 0; overflow-x: auto; overflow-y: hidden; padding: 2px; overscroll-behavior-x: contain; }
+.fe-base-attachment-gallery::-webkit-scrollbar { height: 6px; }
+.fe-base-attachment-gallery::-webkit-scrollbar-track { background: transparent; }
+.fe-base-attachment-gallery::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--background-modifier-border-hover); }
 .fe-base-attachment-gallery:empty { display: none; }
 .fe-base-attachment-item { position: relative; flex: 0 0 calc((100% - 16px) / 3); min-width: 140px; height: 132px; border: 1px solid var(--background-modifier-border); border-radius: 6px; background: var(--background-secondary); }
 .fe-base-attachments.is-expanded .fe-base-attachment-item > button.fe-base-attachment-open { width: 100%; height: 100%; padding: 0; border-radius: 5px; overflow: hidden; flex-direction: column; gap: 8px; }
