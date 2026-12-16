@@ -4,15 +4,58 @@ const { ConfirmModal, TextPrompt } = require('./modals');
 const { openActionMenu } = require('./panel');
 const { openFieldEditor } = require('./field-editor');
 
+function moveSourceMenuItems(surface, itemId) {
+  const groups = surface.base?.sourceGroups || [];
+  if (!groups.length) return [];
+  const currentGroup = surface.findSourceGroup?.(itemId) || null;
+  const items = groups.map(group => ({
+    title: `移至「${group.name}」`,
+    icon: 'folder',
+    checked: currentGroup?.id === group.id,
+    onClick: () => surface.assignSourceToGroup(itemId, group.id),
+  }));
+  if (currentGroup) {
+    items.push({
+      title: '移出分类',
+      icon: 'folder-minus',
+      onClick: () => surface.assignSourceToGroup(itemId, null),
+    });
+  }
+  return items;
+}
+
 function dashboardMenu(surface, dashboard, event) {
-  openActionMenu(event, [
+  const moveItems = moveSourceMenuItems(surface, dashboard.id);
+  const items = [
     { title: '重命名', icon: 'pencil', onClick: () => new TextPrompt(surface.app, '重命名仪表盘', dashboard.name, name => surface.mutate(() => { dashboard.name = name; })).open() },
+  ];
+  if (moveItems.length) items.push({ separator: true }, ...moveItems);
+  items.push(
     { separator: true },
     { title: '删除仪表盘', icon: 'trash-2', danger: true, onClick: () => new ConfirmModal(surface.app, '删除仪表盘', `确定删除仪表盘「${dashboard.name}」吗？`, () => surface.mutate(() => {
       surface.base.dashboards = (surface.base.dashboards || []).filter(item => item.id !== dashboard.id);
+      for (const group of surface.base.sourceGroups || []) {
+        group.itemIds = (group.itemIds || []).filter(id => id !== dashboard.id);
+      }
       if (surface.base.activeDashboardId === dashboard.id) surface.base.activeDashboardId = null;
     })).open() },
-  ], { label: '仪表盘操作' });
+  );
+  openActionMenu(event, items, { label: '仪表盘操作' });
+}
+
+function sourceGroupMenu(surface, group, event) {
+  const groups = surface.base?.sourceGroups || [];
+  const index = groups.findIndex(item => item.id === group.id);
+  const items = [
+    { title: '重命名分类', icon: 'pencil', onClick: () => surface.renameSourceGroup(group) },
+  ];
+  if (index > 0) items.push({ title: '上移分类', icon: 'arrow-up', onClick: () => surface.moveSourceGroupBy(group.id, -1) });
+  if (index >= 0 && index < groups.length - 1) items.push({ title: '下移分类', icon: 'arrow-down', onClick: () => surface.moveSourceGroupBy(group.id, 1) });
+  items.push(
+    { separator: true },
+    { title: '删除分类', icon: 'trash-2', danger: true, onClick: () => surface.deleteSourceGroup(group) },
+  );
+  openActionMenu(event, items, { label: '分类操作' });
 }
 
 function tableMenu(surface, table, event) {
@@ -25,12 +68,21 @@ function tableMenu(surface, table, event) {
     document.removeEventListener('pointerdown', dismiss, true); document.removeEventListener('keydown', keydown, true);
   };
   menu.feBaseClose = close;
-  for (const [label, icon, run, danger = false] of [
-    ['重命名', 'pencil', () => surface.renameTable(table, anchor.closest('.fe-base-sidebar-item'))],
-    ['复制数据表', 'copy', () => surface.duplicateTable(table)],
-    ['删除数据表', 'trash-2', () => surface.deleteTable(table), true],
-  ]) {
-    if (danger) menu.createDiv({ cls: 'fe-base-table-menu-separator', attr: { role: 'separator' } });
+  const groups = surface.base?.sourceGroups || [];
+  const entries = [
+    ['重命名', 'pencil', () => surface.renameTable(table, anchor.closest('.fe-base-sidebar-item')), false, false],
+    ['复制数据表', 'copy', () => surface.duplicateTable(table), false, false],
+  ];
+  if (groups.length) {
+    entries.push(['移动到分类', 'folder', () => {
+      const rect = anchor.getBoundingClientRect();
+      const pointerEvent = { clientX: event.clientX || rect.right + 6, clientY: event.clientY || rect.top };
+      openActionMenu(pointerEvent, moveSourceMenuItems(surface, table.id), { label: '移动到分类' });
+    }, false, true]);
+  }
+  entries.push(['删除数据表', 'trash-2', () => surface.deleteTable(table), true, true]);
+  for (const [label, icon, run, danger, sepBefore] of entries) {
+    if (sepBefore) menu.createDiv({ cls: 'fe-base-table-menu-separator', attr: { role: 'separator' } });
     const item = menu.createEl('button', { cls: 'fe-base-table-menu-item clickable-icon', attr: { type: 'button', role: 'menuitem' } });
     if (danger) {
       item.classList.add('is-danger');
@@ -41,10 +93,13 @@ function tableMenu(surface, table, event) {
     setIcon(item, icon); item.appendText(label); item.addEventListener('click', () => { close(); run(); });
   }
   const rect = anchor.getBoundingClientRect(), box = menu.getBoundingClientRect();
-  const left = rect.right + 6 + box.width + 8 <= window.innerWidth ? rect.right + 6 : rect.left - box.width - 6;
-  menu.style.left = `${Math.max(8, left)}px`; menu.style.top = `${Math.max(8, Math.min(rect.top - 4, window.innerHeight - box.height - 8))}px`;
-  const dismiss = event => { if (!menu.contains(event.target) && !anchor.contains(event.target)) close(); };
-  const keydown = event => { if (event.key === 'Escape') { event.stopPropagation(); close(); anchor.focus(); } };
+  const hasPointer = event.type === 'contextmenu' && (event.clientX || event.clientY);
+  const rawLeft = hasPointer ? event.clientX : (rect.right + 6 + box.width + 8 <= window.innerWidth ? rect.right + 6 : rect.left - box.width - 6);
+  const rawTop = hasPointer ? event.clientY : rect.top - 4;
+  menu.style.left = `${Math.max(8, Math.min(rawLeft, window.innerWidth - box.width - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(rawTop, window.innerHeight - box.height - 8))}px`;
+  const dismiss = ev => { if (!menu.contains(ev.target) && !anchor.contains(ev.target)) close(); };
+  const keydown = ev => { if (ev.key === 'Escape') { ev.stopPropagation(); close(); anchor.focus(); } };
   document.addEventListener('pointerdown', dismiss, true); document.addEventListener('keydown', keydown, true);
 }
 
@@ -130,6 +185,7 @@ function openCreateMenu(surface, event) {
   for (const [section, label, icon, run] of [
     ['新建', '数据表', 'table-2', () => surface.createSource()],
     ['', '仪表盘', 'layout-dashboard', () => surface.createDashboard()],
+    ['', '分类', 'folder-plus', () => surface.createSourceGroup()],
   ]) {
     if (section) menu.createDiv({ cls: 'fe-base-create-label', text: section });
     const item = menu.createEl('button', { cls: 'fe-base-create-item clickable-icon', attr: { type: 'button' } }); setIcon(item, icon); item.appendText(label);
@@ -213,6 +269,6 @@ function groupMenu(surface, key, event) {
 }
 
 module.exports = {
-  dashboardMenu, tableMenu, fieldMenu, viewMenu, addRecordMenu,
+  dashboardMenu, sourceGroupMenu, tableMenu, fieldMenu, viewMenu, addRecordMenu,
   recordMenu, openCreateMenu, openSearchPanel, groupMenu,
 };

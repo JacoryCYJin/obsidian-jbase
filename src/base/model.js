@@ -196,6 +196,32 @@ function normalizeBaseDocument(value) {
   if (!value.tables.some(table => table.id === value.activeTableId)) value.activeTableId = value.tables[0].id;
   value.dashboards = Array.isArray(value.dashboards) ? value.dashboards : [];
   if (value.activeDashboardId && !value.dashboards.some(dashboard => dashboard.id === value.activeDashboardId)) value.activeDashboardId = null;
+  const validSourceIds = new Set([
+    ...value.tables.map(table => table.id),
+    ...value.dashboards.map(dashboard => dashboard.id),
+  ]);
+  const seenGroupIds = new Set();
+  const seenItemIds = new Set();
+  value.sourceGroups = (Array.isArray(value.sourceGroups) ? value.sourceGroups : [])
+    .filter(group => group && typeof group === 'object')
+    .map(group => {
+      let id = String(group.id || '').trim() || uid('grp');
+      while (seenGroupIds.has(id)) id = uid('grp');
+      seenGroupIds.add(id);
+      const itemIds = [];
+      for (const rawId of Array.isArray(group.itemIds) ? group.itemIds : []) {
+        const itemId = String(rawId || '');
+        if (!validSourceIds.has(itemId) || seenItemIds.has(itemId)) continue;
+        seenItemIds.add(itemId);
+        itemIds.push(itemId);
+      }
+      return {
+        id,
+        name: String(group.name || '').trim() || '未命名分类',
+        collapsed: Boolean(group.collapsed),
+        itemIds,
+      };
+    });
   return value;
 }
 function createEmptyBase(name = '未命名多维表格') {

@@ -13,7 +13,7 @@ const { renderRatingStars } = require('./field-editor');
 const { openActionMenu } = require('./panel');
 const { openDatePicker, closeDatePickers } = require('./date-picker');
 const { openAddRecordDrawer } = require('./record-drawer');
-const { dashboardMenu, tableMenu, fieldMenu, viewMenu, addRecordMenu, recordMenu, openCreateMenu, openSearchPanel, groupMenu } = require('./menus');
+const { dashboardMenu, sourceGroupMenu, tableMenu, fieldMenu, viewMenu, addRecordMenu, recordMenu, openCreateMenu, openSearchPanel, groupMenu } = require('./menus');
 const { MODIFIED_TIME, CREATED_TIME, isSystemTimeField, modifiedTimeValue, updateModifiedTimes } = require('./modified-time');
 const { attachmentValues } = require('./attachment-values');
 const { renderAttachmentControl } = require('./attachments');
@@ -289,6 +289,98 @@ class JDocBaseView extends TextFileView {
     }).open();
   }
   dashboardMenu(dashboard, event) { dashboardMenu(this, dashboard, event); }
+  findSourceGroup(itemId) {
+    return (this.base?.sourceGroups || []).find(group => (group.itemIds || []).includes(itemId)) || null;
+  }
+  createSourceGroup() {
+    new TextPrompt(this.app, '新建分类', '新分类', name => {
+      const trimmed = String(name || '').trim();
+      if (!trimmed) return;
+      this.mutate(() => {
+        if (!this.base) this.base = { version: 2, id: uid('base'), name: this.doc.name, activeTableId: this.doc.id, tables: [this.doc], dashboards: [], sourceGroups: [] };
+        this.base.sourceGroups ||= [];
+        this.base.sourceGroups.push({ id: uid('grp'), name: trimmed, collapsed: false, itemIds: [] });
+      });
+    }).open();
+  }
+  renameSourceGroup(group) {
+    new TextPrompt(this.app, '重命名分类', group.name, name => {
+      const trimmed = String(name || '').trim();
+      if (!trimmed || trimmed === group.name) return;
+      this.mutate(() => { group.name = trimmed; });
+    }).open();
+  }
+  toggleSourceGroup(group) {
+    if (!this.base) return;
+    this.mutate(() => { group.collapsed = !group.collapsed; });
+  }
+  deleteSourceGroup(group) {
+    if (!this.base) return;
+    new ConfirmModal(
+      this.app,
+      '删除分类',
+      `确定删除分类「${group.name}」吗？分类内的数据表和仪表盘不会被删除，将回到未分类区域。`,
+      () => this.mutate(() => {
+        this.base.sourceGroups = (this.base.sourceGroups || []).filter(item => item.id !== group.id);
+      }),
+    ).open();
+  }
+  moveSourceGroup(sourceGroupId, targetGroupId) {
+    if (!this.base || !sourceGroupId || sourceGroupId === targetGroupId) return;
+    const groups = this.base.sourceGroups || [];
+    const from = groups.findIndex(item => item.id === sourceGroupId);
+    const to = groups.findIndex(item => item.id === targetGroupId);
+    if (from < 0 || to < 0) return;
+    this.mutate(() => {
+      const [moved] = groups.splice(from, 1);
+      groups.splice(to, 0, moved);
+    });
+  }
+  moveSourceGroupBy(groupId, delta) {
+    if (!this.base) return;
+    const groups = this.base.sourceGroups || [];
+    const index = groups.findIndex(item => item.id === groupId);
+    const next = index + delta;
+    if (index < 0 || next < 0 || next >= groups.length) return;
+    this.mutate(() => {
+      const [moved] = groups.splice(index, 1);
+      groups.splice(next, 0, moved);
+    });
+  }
+  assignSourceToGroup(itemId, targetGroupId, beforeItemId = null) {
+    if (!this.base || !itemId) return;
+    const valid = this.base.tables.some(t => t.id === itemId) || (this.base.dashboards || []).some(d => d.id === itemId);
+    if (!valid) return;
+    this.mutate(() => {
+      this.base.sourceGroups ||= [];
+      for (const group of this.base.sourceGroups) {
+        group.itemIds = (group.itemIds || []).filter(id => id !== itemId);
+      }
+      if (targetGroupId) {
+        const targetGroup = this.base.sourceGroups.find(group => group.id === targetGroupId);
+        if (!targetGroup) return;
+        targetGroup.itemIds ||= [];
+        const beforeIndex = beforeItemId ? targetGroup.itemIds.indexOf(beforeItemId) : -1;
+        if (beforeIndex >= 0) targetGroup.itemIds.splice(beforeIndex, 0, itemId);
+        else targetGroup.itemIds.push(itemId);
+        targetGroup.collapsed = false;
+      } else if (beforeItemId && beforeItemId !== itemId) {
+        const tableFrom = this.base.tables.findIndex(t => t.id === itemId);
+        const tableTo = this.base.tables.findIndex(t => t.id === beforeItemId);
+        if (tableFrom >= 0 && tableTo >= 0) {
+          const [moved] = this.base.tables.splice(tableFrom, 1);
+          this.base.tables.splice(tableTo, 0, moved);
+          return;
+        }
+        const dashFrom = (this.base.dashboards || []).findIndex(d => d.id === itemId);
+        const dashTo = (this.base.dashboards || []).findIndex(d => d.id === beforeItemId);
+        if (dashFrom >= 0 && dashTo >= 0) {
+          const [moved] = this.base.dashboards.splice(dashFrom, 1);
+          this.base.dashboards.splice(dashTo, 0, moved);
+        }
+      }
+    });
+  }
   addTable(document) {
     const table = normalizeDocument(JSON.parse(JSON.stringify(document)));
     if (this.base?.tables.some(item => item.id === table.id)) throw new Error('数据表 ID 已存在，请重新导入。');
@@ -308,6 +400,11 @@ class JDocBaseView extends TextFileView {
     const copy = duplicateTableDocument(table);
     this.mutate(() => {
       this.base.tables.splice(this.base.tables.indexOf(table) + 1, 0, copy);
+      const group = this.findSourceGroup(table.id);
+      if (group) {
+        const idx = group.itemIds.indexOf(table.id);
+        group.itemIds.splice(idx >= 0 ? idx + 1 : group.itemIds.length, 0, copy.id);
+      }
       this.base.activeTableId = copy.id; this.doc = copy; this.resetTableState();
     });
   }
@@ -326,6 +423,9 @@ class JDocBaseView extends TextFileView {
       if (this.doc.id === current.id) this.resetTableState();
       this.mutate(() => {
         this.base.tables.splice(index, 1);
+        for (const group of this.base.sourceGroups || []) {
+          group.itemIds = (group.itemIds || []).filter(id => id !== current.id);
+        }
         if (this.base.activeTableId === current.id || this.doc.id === current.id) {
           const next = this.base.tables[Math.min(index, this.base.tables.length - 1)];
           this.base.activeTableId = next.id;
@@ -404,45 +504,198 @@ class JDocBaseView extends TextFileView {
     const sidebarHeader = sidebar.createDiv({ cls: 'fe-base-sidebar-header' }); sidebarHeader.createSpan({ cls: 'fe-base-sidebar-label', text: '数据表' });
     const addSource = sidebarHeader.createEl('button', { cls: 'fe-base-icon-button clickable-icon', attr: { type: 'button', 'aria-label': '新建数据表', title: '新建数据表' } }); setIcon(addSource, 'plus'); addSource.addEventListener('click', event => this.openCreateMenu(event));
     const tables = this.base?.tables || [this.doc];
+    const dashboards = this.base?.dashboards || [];
+    const sourceGroups = this.base?.sourceGroups || [];
     const currentDashboard = this.activeDashboard;
-    for (const table of tables) {
-      const active = !currentDashboard && table.id === this.doc.id;
-      const item = sidebar.createDiv({ cls: `fe-base-sidebar-item ${active ? 'is-active' : ''}`, attr: { tabindex: '0', role: 'button' } });
-      item.dataset.tableId = table.id; item.draggable = !!this.base;
-      setIcon(item, 'table-2'); const name = item.createSpan({ cls: 'fe-base-table-name', text: table.name });
-      const open = () => this.switchTable(table.id);
-      item.addEventListener('click', open); item.addEventListener('keydown', event => { if (event.key === 'Enter') open(); });
+    const tableMap = new Map(tables.map(table => [table.id, table]));
+    const dashboardMap = new Map(dashboards.map(dashboard => [dashboard.id, dashboard]));
+    const groupedIds = new Set();
+    for (const group of sourceGroups) {
+      for (const id of group.itemIds || []) groupedIds.add(id);
+    }
+    const clearSidebarDragStates = () => {
+      for (const element of sidebar.querySelectorAll('.is-drag-over, .is-group-drag-over')) {
+        element.classList.remove('is-drag-over', 'is-group-drag-over');
+      }
+    };
+    const renderSourceItem = (parent, kind, obj, groupId) => {
+      const isTable = kind === 'table';
+      const active = isTable ? (!currentDashboard && obj.id === this.doc.id) : (currentDashboard?.id === obj.id);
+      const item = parent.createDiv({ cls: `fe-base-sidebar-item ${active ? 'is-active' : ''}`, attr: { tabindex: '0', role: 'button' } });
+      if (isTable) item.dataset.tableId = obj.id;
+      else item.dataset.dashboardId = obj.id;
+      item.draggable = !!this.base;
+      setIcon(item, isTable ? 'table-2' : 'layout-dashboard');
+      item.createSpan({ cls: 'fe-base-table-name', text: obj.name });
+      const open = () => (isTable ? this.switchTable(obj.id) : this.switchDashboard(obj.id));
+      item.addEventListener('click', open);
+      item.addEventListener('keydown', event => { if (event.key === 'Enter') open(); });
+      if (this.base) {
+        item.addEventListener('contextmenu', event => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (isTable) this.tableMenu(obj, event);
+          else this.dashboardMenu(obj, event);
+        });
+      }
       if (active && this.base) {
-        const more = item.createEl('button', { cls: 'fe-base-table-more fe-base-icon-button clickable-icon', attr: { type: 'button', 'aria-label': `${table.name}更多操作`, title: '更多操作' } });
-        setIcon(more, 'ellipsis'); more.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); this.tableMenu(table, event); });
+        const more = item.createEl('button', { cls: 'fe-base-table-more fe-base-icon-button clickable-icon', attr: { type: 'button', 'aria-label': `${obj.name}更多操作`, title: '更多操作' } });
+        setIcon(more, 'ellipsis');
+        more.addEventListener('click', event => {
+          event.preventDefault(); event.stopPropagation();
+          if (isTable) this.tableMenu(obj, event);
+          else this.dashboardMenu(obj, event);
+        });
       }
       if (this.base) {
-        item.addEventListener('dragstart', event => { event.dataTransfer.setData('text/jdoc-base-table', table.id); event.dataTransfer.effectAllowed = 'move'; });
-        item.addEventListener('dragover', event => { if (event.dataTransfer.types.includes('text/jdoc-base-table')) { event.preventDefault(); item.classList.add('is-drag-over'); } });
+        item.addEventListener('dragstart', event => {
+          event.stopPropagation();
+          event.dataTransfer.setData('text/jdoc-base-source', obj.id);
+          if (isTable) event.dataTransfer.setData('text/jdoc-base-table', obj.id);
+          event.dataTransfer.effectAllowed = 'move';
+        });
+        item.addEventListener('dragover', event => {
+          if (event.dataTransfer.types.includes('text/jdoc-base-source')) {
+            event.preventDefault(); event.stopPropagation();
+            item.classList.add('is-drag-over');
+          }
+        });
         item.addEventListener('dragleave', () => item.classList.remove('is-drag-over'));
         item.addEventListener('drop', event => {
-          event.preventDefault(); event.stopPropagation(); item.classList.remove('is-drag-over');
-          this.moveTable(event.dataTransfer.getData('text/jdoc-base-table'), table.id);
+          if (!event.dataTransfer.types.includes('text/jdoc-base-source')) return;
+          event.preventDefault(); event.stopPropagation();
+          item.classList.remove('is-drag-over');
+          const sourceId = event.dataTransfer.getData('text/jdoc-base-source');
+          if (sourceId && sourceId !== obj.id) this.assignSourceToGroup(sourceId, groupId, obj.id);
         });
-        item.addEventListener('dragend', () => { for (const element of sidebar.querySelectorAll('.is-drag-over')) element.classList.remove('is-drag-over'); });
+        item.addEventListener('dragend', clearSidebarDragStates);
+      }
+    };
+    const ungroupedTables = tables.filter(table => !groupedIds.has(table.id));
+    const ungroupedDashboards = dashboards.filter(dashboard => !groupedIds.has(dashboard.id));
+    const hasUngrouped = ungroupedTables.length > 0 || ungroupedDashboards.length > 0;
+    if (hasUngrouped || sourceGroups.length > 0) {
+      const ungroupedBox = sidebar.createDiv({ cls: `fe-base-sidebar-ungrouped${hasUngrouped ? '' : ' is-empty'}` });
+      for (const table of ungroupedTables) renderSourceItem(ungroupedBox, 'table', table, null);
+      for (const dashboard of ungroupedDashboards) renderSourceItem(ungroupedBox, 'dashboard', dashboard, null);
+      if (this.base) {
+        ungroupedBox.addEventListener('dragover', event => {
+          if (event.dataTransfer.types.includes('text/jdoc-base-source')) {
+            event.preventDefault();
+            ungroupedBox.classList.add('is-drag-over');
+          }
+        });
+        ungroupedBox.addEventListener('dragleave', event => {
+          if (!ungroupedBox.contains(event.relatedTarget)) ungroupedBox.classList.remove('is-drag-over');
+        });
+        ungroupedBox.addEventListener('drop', event => {
+          if (!event.dataTransfer.types.includes('text/jdoc-base-source')) return;
+          event.preventDefault(); event.stopPropagation();
+          ungroupedBox.classList.remove('is-drag-over');
+          const sourceId = event.dataTransfer.getData('text/jdoc-base-source');
+          if (sourceId) this.assignSourceToGroup(sourceId, null);
+        });
       }
     }
-    if (this.base?.dashboards?.length) {
-      for (const dashboard of this.base.dashboards) {
-        const active = currentDashboard?.id === dashboard.id;
-        const item = sidebar.createDiv({ cls: `fe-base-sidebar-item ${active ? 'is-active' : ''}`, attr: { tabindex: '0', role: 'button' } });
-        item.dataset.dashboardId = dashboard.id;
-        setIcon(item, 'layout-dashboard'); item.createSpan({ cls: 'fe-base-table-name', text: dashboard.name });
-        const open = () => this.switchDashboard(dashboard.id);
-        item.addEventListener('click', open);
-        item.addEventListener('keydown', event => { if (event.key === 'Enter') open(); });
-        item.addEventListener('contextmenu', event => { event.preventDefault(); this.dashboardMenu(dashboard, event); });
-        if (active) {
-          const more = item.createEl('button', { cls: 'fe-base-table-more fe-base-icon-button clickable-icon', attr: { type: 'button', 'aria-label': `${dashboard.name}更多操作`, title: '更多操作' } });
-          setIcon(more, 'ellipsis'); more.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); this.dashboardMenu(dashboard, event); });
+    sourceGroups.forEach((group, groupIndex) => {
+      const groupEl = sidebar.createDiv({
+        cls: `fe-base-sidebar-group${group.collapsed ? ' is-collapsed' : ''}${!hasUngrouped && groupIndex === 0 ? ' is-first-no-ungrouped' : ''}`,
+      });
+      groupEl.dataset.groupId = group.id;
+      const header = groupEl.createDiv({ cls: 'fe-base-sidebar-group-header', attr: { tabindex: '0', role: 'button', 'aria-expanded': String(!group.collapsed) } });
+      header.draggable = true;
+      const chevron = header.createSpan({ cls: 'fe-base-sidebar-group-chevron' });
+      setIcon(chevron, group.collapsed ? 'chevron-right' : 'chevron-down');
+      header.createSpan({ cls: 'fe-base-sidebar-group-name', text: group.name });
+      const more = header.createEl('button', {
+        cls: 'fe-base-sidebar-group-more fe-base-icon-button clickable-icon',
+        attr: { type: 'button', 'aria-label': `${group.name}分类操作`, title: '分类操作' },
+      });
+      setIcon(more, 'ellipsis');
+      more.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); sourceGroupMenu(this, group, event); });
+      header.addEventListener('click', () => this.toggleSourceGroup(group));
+      header.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this.toggleSourceGroup(group); }
+      });
+      header.addEventListener('contextmenu', event => { event.preventDefault(); event.stopPropagation(); sourceGroupMenu(this, group, event); });
+      header.addEventListener('dragstart', event => {
+        event.stopPropagation();
+        event.dataTransfer.setData('text/jdoc-base-group', group.id);
+        event.dataTransfer.effectAllowed = 'move';
+      });
+      header.addEventListener('dragover', event => {
+        if (event.dataTransfer.types.includes('text/jdoc-base-group')) {
+          event.preventDefault(); event.stopPropagation();
+          header.classList.add('is-group-drag-over');
+        } else if (event.dataTransfer.types.includes('text/jdoc-base-source')) {
+          event.preventDefault(); event.stopPropagation();
+          header.classList.add('is-drag-over');
+        }
+      });
+      header.addEventListener('dragleave', () => header.classList.remove('is-drag-over', 'is-group-drag-over'));
+      header.addEventListener('drop', event => {
+        if (event.dataTransfer.types.includes('text/jdoc-base-group')) {
+          event.preventDefault(); event.stopPropagation();
+          header.classList.remove('is-group-drag-over');
+          const dragGroupId = event.dataTransfer.getData('text/jdoc-base-group');
+          if (dragGroupId && dragGroupId !== group.id) this.moveSourceGroup(dragGroupId, group.id);
+          return;
+        }
+        if (event.dataTransfer.types.includes('text/jdoc-base-source')) {
+          event.preventDefault(); event.stopPropagation();
+          header.classList.remove('is-drag-over');
+          const sourceId = event.dataTransfer.getData('text/jdoc-base-source');
+          if (sourceId) this.assignSourceToGroup(sourceId, group.id);
+        }
+      });
+      header.addEventListener('dragend', clearSidebarDragStates);
+      if (!group.collapsed) {
+        const itemsWrap = groupEl.createDiv({ cls: 'fe-base-sidebar-group-items' });
+        let renderedCount = 0;
+        for (const itemId of group.itemIds || []) {
+          if (tableMap.has(itemId)) {
+            renderSourceItem(itemsWrap, 'table', tableMap.get(itemId), group.id);
+            renderedCount++;
+          } else if (dashboardMap.has(itemId)) {
+            renderSourceItem(itemsWrap, 'dashboard', dashboardMap.get(itemId), group.id);
+            renderedCount++;
+          }
+        }
+        if (renderedCount === 0) {
+          const emptyHint = itemsWrap.createDiv({ cls: 'fe-base-sidebar-group-empty', text: '拖动数据表到此处' });
+          emptyHint.addEventListener('dragover', event => {
+            if (event.dataTransfer.types.includes('text/jdoc-base-source')) {
+              event.preventDefault(); event.stopPropagation();
+              emptyHint.classList.add('is-drag-over');
+            }
+          });
+          emptyHint.addEventListener('dragleave', () => emptyHint.classList.remove('is-drag-over'));
+          emptyHint.addEventListener('drop', event => {
+            if (!event.dataTransfer.types.includes('text/jdoc-base-source')) return;
+            event.preventDefault(); event.stopPropagation();
+            emptyHint.classList.remove('is-drag-over');
+            const sourceId = event.dataTransfer.getData('text/jdoc-base-source');
+            if (sourceId) this.assignSourceToGroup(sourceId, group.id);
+          });
         }
       }
-    }
+      groupEl.addEventListener('dragover', event => {
+        if (event.dataTransfer.types.includes('text/jdoc-base-source')) {
+          event.preventDefault();
+          groupEl.classList.add('is-drag-over');
+        }
+      });
+      groupEl.addEventListener('dragleave', event => {
+        if (!groupEl.contains(event.relatedTarget)) groupEl.classList.remove('is-drag-over');
+      });
+      groupEl.addEventListener('drop', event => {
+        if (!event.dataTransfer.types.includes('text/jdoc-base-source')) return;
+        event.preventDefault(); event.stopPropagation();
+        groupEl.classList.remove('is-drag-over');
+        const sourceId = event.dataTransfer.getData('text/jdoc-base-source');
+        if (sourceId) this.assignSourceToGroup(sourceId, group.id);
+      });
+    });
     const main = layout.createDiv({ cls: 'fe-base-main' });
     if (currentDashboard) {
       this.toolbar = null; this.body = null;

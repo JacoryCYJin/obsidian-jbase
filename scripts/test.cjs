@@ -51,7 +51,7 @@ Module._load = function (req, parent, isMain) {
   return origLoad.apply(this, arguments);
 };
 
-const { createEmptyBase, createDemoDocument, createView, kanbanGroupRule } = require(path.join(rootDir, "src/base/model.js"));
+const { createEmptyBase, createDemoDocument, createView, kanbanGroupRule, normalizeBaseDocument } = require(path.join(rootDir, "src/base/model.js"));
 const { tableToCsv, tableToMarkdown } = require(path.join(rootDir, "src/base/export.js"));
 const { t, isZh } = require(path.join(rootDir, "src/base/i18n.js"));
 const { toEpochDay, fromEpochDay, countDurationDays } = require(path.join(rootDir, "src/base/gantt.js"));
@@ -826,6 +826,211 @@ const { JDocBaseView, pushHistory, MAX_UNDO_STEPS } = require(path.join(rootDir,
     triggerHost.remove();
   }
   console.log("PASS click-again toggle-close across select, cell pickers and date picker");
+
+  // 9. Frozen column & row gutter sticky positioning must survive :focus-within
+  {
+    const baseStyles = fs.readFileSync(path.join(rootDir, "src/base/styles.css"), "utf8");
+    const focusTdRules = [...baseStyles.matchAll(/([^{}]*td:focus-within[^{}]*)\{([^}]*)\}/g)];
+    assert.ok(focusTdRules.length > 0, "Expected td:focus-within rules in styles.css");
+    for (const [, selector, body] of focusTdRules) {
+      if (/\bposition\s*:|\bz-index\s*:/.test(body)) {
+        assert.ok(
+          selector.includes(":not(.is-frozen-column)") && selector.includes(":not(.fe-base-row-gutter)"),
+          `Expected td:focus-within rule setting position/z-index to exclude .is-frozen-column and .fe-base-row-gutter, got: ${selector.trim()}`
+        );
+      }
+    }
+    const nonFrozenFocusRules = extractRuleBodies(".fe-base-view .fe-base-grid tbody tr td:focus-within:not(.is-frozen-column):not(.fe-base-row-gutter)");
+    assert.ok(nonFrozenFocusRules.length > 0, "Expected scoped position/z-index rule for non-frozen td:focus-within");
+    assert.match(nonFrozenFocusRules.join("\n"), /position\s*:\s*relative\s*;/);
+    assert.match(nonFrozenFocusRules.join("\n"), /z-index\s*:\s*2\s*;/);
+  }
+  console.log("PASS frozen column sticky positioning preserved under :focus-within");
+
+  // 10. sourceGroups normalization and helper operations
+  {
+    const rawBase = createEmptyBase("分组测试");
+    rawBase.tables.push(createDemoDocument("表二"));
+    rawBase.tables[1].id = "tbl_second";
+    rawBase.dashboards = [{ id: "dash_1", name: "总览", layout: [] }];
+    rawBase.sourceGroups = [
+      { id: "grp_1", name: "  练习记录 ", collapsed: 1, itemIds: [rawBase.tables[0].id, "missing_id", "dash_1", rawBase.tables[0].id] },
+      { id: "grp_1", name: "", collapsed: false, itemIds: ["dash_1", "tbl_second"] },
+    ];
+    const normalized = normalizeBaseDocument(rawBase);
+    assert.strictEqual(normalized.sourceGroups.length, 2);
+    assert.strictEqual(normalized.sourceGroups[0].id, "grp_1");
+    assert.strictEqual(normalized.sourceGroups[0].name, "练习记录");
+    assert.strictEqual(normalized.sourceGroups[0].collapsed, true);
+    assert.deepStrictEqual(normalized.sourceGroups[0].itemIds, [rawBase.tables[0].id, "dash_1"]);
+    assert.notStrictEqual(normalized.sourceGroups[1].id, "grp_1");
+    assert.strictEqual(normalized.sourceGroups[1].name, "未命名分类");
+    assert.deepStrictEqual(normalized.sourceGroups[1].itemIds, ["tbl_second"]);
+
+    const groupView = Object.create(JDocBaseView.prototype);
+    groupView.base = normalized;
+    groupView.doc = normalized.tables[0];
+    groupView.undoStack = [];
+    groupView.redoStack = [];
+    let saved = 0;
+    groupView.scheduleSave = () => { saved++; };
+    groupView.render = () => {};
+
+    groupView.assignSourceToGroup("tbl_second", "grp_1");
+    assert.strictEqual(groupView.findSourceGroup("tbl_second").id, "grp_1");
+    assert.deepStrictEqual(groupView.base.sourceGroups[1].itemIds, []);
+
+    groupView.assignSourceToGroup("dash_1", null);
+    assert.strictEqual(groupView.findSourceGroup("dash_1"), null);
+
+    groupView.moveSourceGroupBy("grp_1", 1);
+    assert.strictEqual(groupView.base.sourceGroups[1].id, "grp_1");
+    assert.ok(saved >= 3);
+  }
+  console.log("PASS sourceGroups normalization and helper operations");
+
+  // 11. Dashboard multi-valueFields aggregation for line and bar charts
+  {
+    const { computeLineChart, computeBarChart } = require(path.join(rootDir, "src/base/dashboard.js"));
+    const writingTable = {
+      id: "tbl_w",
+      name: "写作成绩记录",
+      primaryFieldId: "name",
+      fields: [
+        { id: "name", name: "名称", type: "text", options: [] },
+        { id: "date", name: "日期", type: "date", options: [] },
+        { id: "tr", name: "TA/TR", type: "number", options: [] },
+        { id: "cc", name: "CC", type: "number", options: [] },
+        { id: "lr", name: "LR", type: "number", options: [] },
+        { id: "gra", name: "GRA", type: "number", options: [] },
+      ],
+      rows: [
+        { id: "r1", parentId: null, values: { name: "C17", date: "2026-12-02", tr: 6, cc: 6, lr: 5, gra: 5 } },
+        { id: "r2", parentId: null, values: { name: "C18", date: "2026-12-09", tr: 5.5, cc: 5.5, lr: 5, gra: 5 } },
+      ],
+      views: [],
+    };
+    const vfs = [
+      { field: "tr", label: "TA/TR" },
+      { field: "cc", label: "CC" },
+      { field: "lr", label: "LR" },
+      { field: "gra", label: "GRA" },
+    ];
+    const bar = computeBarChart(writingTable, { type: "bar", valueFields: vfs, sortBy: "valueAsc", filters: [] });
+    assert.deepStrictEqual(bar.items.map(i => i.label), ["LR", "GRA", "TA/TR", "CC"]);
+    assert.strictEqual(bar.items[0].value, 5);
+    assert.strictEqual(bar.items[2].value, 5.75);
+
+    const line = computeLineChart(writingTable, { type: "line", xField: "date", valueFields: vfs, yMin: 4.5, yMax: 8, filters: [] });
+    assert.deepStrictEqual(line.xLabels, ["2026-12-02", "2026-12-09"]);
+    assert.deepStrictEqual(line.series.map(s => s.name), ["TA/TR", "CC", "LR", "GRA"]);
+    assert.deepStrictEqual(line.series[0].points.map(p => p.value), [6, 5.5]);
+    assert.deepStrictEqual(line.series[2].points.map(p => p.value), [5, 5]);
+
+    writingTable.fields.push({ id: "task", name: "Task", type: "singleSelect", options: [{ id: "t1", name: "Task 1" }, { id: "t2", name: "Task 2" }] });
+    writingTable.fields.push({ id: "score", name: "估分", type: "number", options: [] });
+    writingTable.rows[0].values.task = "t2"; writingTable.rows[0].values.score = 5.5;
+    writingTable.rows[1].values.task = "t1"; writingTable.rows[1].values.score = 6.0;
+    const lrTable = {
+      id: "tbl_lr",
+      name: "听力阅读",
+      primaryFieldId: "name",
+      fields: [
+        { id: "name", name: "名称", type: "text", options: [] },
+        { id: "d", name: "日期", type: "date", options: [] },
+        { id: "subj", name: "科目", type: "singleSelect", options: [{ id: "l", name: "Listening" }, { id: "r", name: "Reading" }] },
+        { id: "band", name: "分数", type: "number", options: [] },
+      ],
+      rows: [
+        { id: "lr1", parentId: null, values: { name: "L1", d: "2026-12-01", subj: "l", band: 7.0 } },
+        { id: "lr2", parentId: null, values: { name: "R1", d: "2026-12-02", subj: "r", band: 6.5 } },
+      ],
+      views: [],
+    };
+    const merged = computeLineChart(lrTable, {
+      type: "line",
+      xField: "d",
+      seriesField: "subj",
+      seriesOrder: ["Listening", "Reading", "Task 2", "Task 1"],
+      valueField: "band",
+      filters: [],
+      extraSources: [{ tableId: "tbl_w", xField: "date", seriesField: "task", valueField: "score", filters: [] }],
+    }, { tables: [lrTable, writingTable] });
+    assert.deepStrictEqual(merged.xLabels, ["2026-12-01", "2026-12-02", "2026-12-09"]);
+    assert.deepStrictEqual(merged.series.map(s => s.name), ["Listening", "Reading", "Task 2", "Task 1"]);
+    assert.strictEqual(merged.series[2].points[0].xLabel, "2026-12-02");
+    assert.strictEqual(merged.series[3].points[0].xLabel, "2026-12-09");
+  }
+  console.log("PASS dashboard multi-valueFields and extraSources cross-table line chart");
+
+  // 12. Overlapping line chart segments and points split along the line direction
+  {
+    const { renderLineChart } = require(path.join(rootDir, "src/base/dashboard.js"));
+    const prevRO = global.ResizeObserver;
+    global.ResizeObserver = class { observe() {} disconnect() {} };
+    try {
+      const card = document.createElement("div");
+      document.body.appendChild(card);
+      renderLineChart(card, { format: "number", yTicks: 4 }, {
+        xLabels: ["2026-12-03", "2026-12-09"],
+        yMin: 4,
+        yMax: 8,
+        yTicks: 4,
+        series: [
+          { name: "TA/TR", color: "#1d4ed8", points: [{ xIndex: 0, xLabel: "2026-12-03", value: 6 }, { xIndex: 1, xLabel: "2026-12-09", value: 5.5 }] },
+          { name: "CC", color: "#dc2626", points: [{ xIndex: 0, xLabel: "2026-12-03", value: 6 }, { xIndex: 1, xLabel: "2026-12-09", value: 5.5 }] },
+        ],
+      });
+      await new Promise(r => setTimeout(r, 40));
+
+      const splitSegs = [...card.querySelectorAll("path.fe-base-chart-seg.is-split")];
+      assert.strictEqual(splitSegs.length, 2, "Expected 2 split parallel segments for overlapping pair");
+      assert.notStrictEqual(splitSegs[0].getAttribute("d"), splitSegs[1].getAttribute("d"), "Split segments must be offset along the normal");
+
+      const slices = [...card.querySelectorAll("path.fe-base-chart-point-slice")];
+      assert.strictEqual(slices.length, 4, "Expected 2 semicircular slices per overlapping point");
+      assert.strictEqual(card.querySelectorAll("circle.fe-base-chart-point.is-split").length, 2);
+
+      // Hide CC via legend click -> reverts to 1 single centered segment and 2 normal circles
+      card.querySelectorAll(".fe-base-chart-legend-item")[1].click();
+      await new Promise(r => setTimeout(r, 40));
+      assert.strictEqual(card.querySelectorAll("path.fe-base-chart-seg.is-split").length, 0);
+      assert.strictEqual(card.querySelectorAll("path.fe-base-chart-seg").length, 1);
+      assert.strictEqual(card.querySelectorAll("path.fe-base-chart-point-slice").length, 0);
+      assert.strictEqual(card.querySelectorAll("circle.fe-base-chart-point").length, 2);
+      card.remove();
+    } finally {
+      global.ResizeObserver = prevRO;
+    }
+  }
+  console.log("PASS overlapping line segments and points split along line angle");
+
+  // 11. Inline toggle chevron & depth-only outline indent alignment
+  {
+    const gridJs = fs.readFileSync(path.join(rootDir, "src/base/grid.js"), "utf8");
+    const baseStyles = fs.readFileSync(path.join(rootDir, "src/base/styles.css"), "utf8");
+    assert.match(gridJs, /setProperty\('--fe-base-outline-width', `\$\{depth \* 24\}px`\)/);
+    assert.ok(!gridJs.includes("--fe-base-toggle-left"), "Expected --fe-base-toggle-left to be removed");
+    assert.ok(gridJs.includes("entry.title.prepend(entry.marker)"), "Expected toggle to mount inside entry.title");
+    assert.match(gridJs, /toggle\.addEventListener\('pointerdown', event => event\.stopPropagation\(\)\)/);
+    assert.match(gridJs, /toggle\.addEventListener\('dblclick', event => event\.stopPropagation\(\)\)/);
+    assert.match(gridJs, /const host = level === depth \? entry\.title : entry\.outlineArea;/);
+    assert.match(gridJs, /guide\.style\.left = level === depth \? '12px' : `\$\{level \* 24 \+ 12\}px`/);
+
+    const toggleRules = extractRuleBodies(".fe-base-view button.fe-base-record-toggle");
+    assert.ok(toggleRules.length > 0, "Expected .fe-base-view button.fe-base-record-toggle rule");
+    const toggleCss = toggleRules.join("\n");
+    assert.match(toggleCss, /position\s*:\s*relative\s*;/);
+    assert.match(toggleCss, /top\s*:\s*auto\s*;/);
+    assert.match(toggleCss, /left\s*:\s*auto\s*;/);
+    assert.match(toggleCss, /flex\s*:\s*0 0 18px\s*;/);
+
+    const titleOutlineRules = extractRuleBodies(".fe-base-grid td.fe-base-title-cell > .fe-base-record-title");
+    assert.ok(titleOutlineRules.some(body => /var\(--fe-base-outline-width,\s*0px\)/.test(body)));
+    const outlineAreaRules = extractRuleBodies(".fe-base-record-outline");
+    assert.ok(outlineAreaRules.some(body => /var\(--fe-base-outline-width,\s*0px\)/.test(body)));
+  }
+  console.log("PASS inline toggle chevron & depth-only outline indent alignment");
 
   dom.window.close();
 
