@@ -99,4 +99,4 @@ npm test        # compliance checks and unit tests
 
 ## License
 
-[MIT](LICENSE)
+[MITNC-1.0](LICENSE)
